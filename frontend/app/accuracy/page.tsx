@@ -46,8 +46,8 @@ function MetricCard({
     good === false ? 'var(--down)' :
     'var(--paper)';
   return (
-    <div className="bg-stock border border-border rounded-sm p-4">
-      <div className="dive-tag text-paper-tertiary mb-2">{label}</div>
+    <div className="bg-stock border border-border rounded-[var(--radius-sm)] p-4">
+      <div className="col-head text-paper-tertiary mb-2">{label}</div>
       <div className="text-data-lg" style={{ color }}>
         {typeof value === 'number' ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : value}
         {unit && <span className="text-sm text-paper-secondary ml-1">{unit}</span>}
@@ -129,7 +129,7 @@ function HeadlineSection({ headline }: { headline: AccuracyHeadline }) {
   return (
     <div className="mb-12">
       <div className="flex items-baseline justify-between gap-4 mb-4 border-b border-divider pb-3">
-        <span className="dive-tag text-paper-secondary">
+        <span className="col-head text-paper-secondary">
           Directional Verdict &mdash; {headline.cohort} cohort
         </span>
         <span className="font-data text-[10px] text-paper-muted">
@@ -138,14 +138,14 @@ function HeadlineSection({ headline }: { headline: AccuracyHeadline }) {
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left">
+        <table className="w-full text-left relative">
           <thead>
             <tr>
               {['Horizon', 'Verdict', 'Excess', 't', 'p', 'Hit rate', 'Constant call', 'Down-rate', 'Dates'].map(
                 (h, i) => (
                   <th
                     key={h}
-                    className={`dive-tag text-paper-tertiary pb-2 font-normal ${i > 1 ? 'text-right pr-4' : 'pr-4'}`}
+                    className={`col-head text-paper-tertiary pb-2 font-normal ${i > 1 ? 'text-right pr-4' : 'pr-4'}`}
                   >
                     {h}
                   </th>
@@ -181,7 +181,7 @@ function ForecastSection({ records }: { records: AccuracyRecord[] }) {
   return (
     <div className="mb-10">
       <div className="flex items-baseline justify-between gap-4 mb-4">
-        <h3 className="dive-tag text-paper-secondary">
+        <h3 className="col-head text-paper-secondary">
           {latest.horizon_days}-Day Forecast
         </h3>
         <span className="font-data text-[10px] text-paper-muted">
@@ -236,11 +236,11 @@ export default function AccuracyPage() {
       <Header />
       <main className="max-w-6xl mx-auto px-6 py-12">
         <div className="mb-10">
-          <span className="dive-tag text-paper-tertiary mb-3 block">The Dive Log&rsquo;s Record</span>
+          <span className="col-head text-paper-tertiary mb-3 block">The Record</span>
           <h1 className="text-headline text-paper mb-2">Prediction Accuracy</h1>
           <p className="text-base text-paper-secondary max-w-xl">
-            How well each forecast performed against actual market outcomes — the errors
-            logged in the same dive log as the findings.
+            How well each forecast performed against actual market outcomes &mdash; the
+            model&rsquo;s errors logged at the same weight as its findings.
           </p>
         </div>
 
@@ -248,13 +248,13 @@ export default function AccuracyPage() {
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <span className="dive-tag text-paper-muted">Reading the dive log...</span>
+            <span className="col-head text-paper-muted">Reading the ledger...</span>
           </div>
         ) : data.length === 0 ? (
-          <div className="bg-stock border border-border rounded-sm p-10 text-center">
+          <div className="bg-stock border border-border rounded-[var(--radius-sm)] p-10 text-center">
             <p className="text-sm text-paper-secondary">No accuracy data yet.</p>
             <p className="text-[11px] text-paper-tertiary mt-2">
-              Run <code className="font-data text-ink">python scripts/backtest_accuracy.py --type forecast</code> to generate metrics.
+              Run <code className="font-data text-accent">python scripts/backtest_accuracy.py --type forecast</code> to generate metrics.
             </p>
           </div>
         ) : (
@@ -267,7 +267,7 @@ export default function AccuracyPage() {
             return (
               <div key={`${type}-${group.horizon_days ?? ''}-${group.evaluation_window_days ?? ''}`} className="mb-8">
                 <div className="flex items-center gap-3 mb-4 border-b border-divider pb-3">
-                  <span className="dive-tag text-paper-secondary">{label}</span>
+                  <span className="col-head text-paper-secondary">{label}</span>
                 </div>
                 {type === 'forecast' && <ForecastSection records={group.records} />}
               </div>

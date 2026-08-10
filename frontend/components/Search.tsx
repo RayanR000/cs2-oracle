@@ -13,7 +13,7 @@ export interface SearchOption {
 interface SearchProps {
   placeholder?: string;
   fetchOptions: (query: string) => Promise<SearchOption[]>;
-  onSelect: (option: SearchOption) => void;
+  onSelect: (option: SearchOption, sourceEl?: HTMLElement) => void;
   errorMessage?: string;
 }
 
@@ -94,8 +94,8 @@ export default function Search({
     }, 250);
   };
 
-  const selectOption = (option: SearchOption) => {
-    onSelect(option);
+  const selectOption = (option: SearchOption, sourceEl?: HTMLElement) => {
+    onSelect(option, sourceEl);
     setOpen(false);
     setActiveIndex(-1);
   };
@@ -118,16 +118,16 @@ export default function Search({
       const target = activeIndex >= 0 ? options[activeIndex] : options[0];
       if (target) {
         e.preventDefault();
-        selectOption(target);
+        selectOption(target, listboxRef.current?.querySelector(`[data-index="${activeIndex}"]`) as HTMLElement | undefined);
       }
     }
   };
 
   return (
     <div ref={containerRef} className="relative">
-      <div className="relative group flex items-center bg-stock border border-border rounded-sm transition-colors duration-200 focus-within:border-border-accent focus-within:bg-surface">
+      <div className="relative flex items-center bg-stock border border-border rounded-[var(--radius-sm)] transition-colors duration-200 focus-within:border-border-accent focus-within:bg-surface">
         <svg
-          className="w-4 h-4 ml-4 text-paper-muted transition-colors duration-200 shrink-0 group-focus-within:text-paper"
+          className="w-4 h-4 ml-4 text-paper-muted transition-colors duration-200 shrink-0"
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
@@ -152,10 +152,10 @@ export default function Search({
       </div>
 
       {open && (
-        <div className="absolute top-full left-0 right-0 mt-2 bg-stock border border-border rounded-sm z-[var(--z-dropdown)]">
+        <div className="absolute top-full left-0 right-0 mt-1.5 bg-stock border border-border rounded-[var(--radius-sm)] shadow-none z-[var(--z-dropdown)]">
           {isSearching ? (
             <div className="px-5 py-8 text-center">
-              <span className="dive-tag text-paper-muted">Searching...</span>
+              <span className="text-xs text-paper-muted">Searching...</span>
             </div>
           ) : hasError ? (
             <div className="px-5 py-8 text-center">
@@ -172,7 +172,7 @@ export default function Search({
                   data-index={i}
                   aria-selected={i === activeIndex}
                   onMouseEnter={() => setActiveIndex(i)}
-                  onClick={() => selectOption(item)}
+                  onClick={(e) => selectOption(item, e.currentTarget)}
                   className={`w-full flex items-center gap-4 px-4 py-3 text-left transition-colors ${
                     i === activeIndex ? 'bg-surface' : ''
                   }`}
@@ -181,15 +181,17 @@ export default function Search({
                     <img
                       src={item.icon_url}
                       alt={item.name}
-                      className="w-8 h-8 rounded-xs object-cover shrink-0"
+                      className="w-8 h-8 rounded-[var(--radius-xs)] object-cover shrink-0"
                       loading="lazy"
                     />
                   ) : (
-                    <div className="w-8 h-8 rounded-xs bg-recess shrink-0" />
+                    <div className="w-8 h-8 rounded-[var(--radius-xs)] bg-recess shrink-0" />
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-paper truncate">{item.name}</div>
-                    <div className="dive-tag text-paper-tertiary">{item.type}</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-paper-tertiary">
+                      {item.type}
+                    </div>
                   </div>
                   {item.latest_price != null && (
                     <span className="font-data text-sm text-paper shrink-0">${item.latest_price.toFixed(2)}</span>

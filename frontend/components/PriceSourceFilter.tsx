@@ -32,7 +32,7 @@ export default function PriceSourceFilter({
 
   return (
     <div className="flex flex-col gap-2">
-      <span className="dive-tag text-paper-tertiary">Sources</span>
+      <span className="col-head">Sources</span>
       <div className="flex gap-1.5 flex-wrap">
         {availableSources.map(sourceId => {
           const isActive = selectedSources.includes(sourceId);
@@ -40,8 +40,8 @@ export default function PriceSourceFilter({
             <button
               key={sourceId}
               onClick={() => handleToggle(sourceId)}
-              className={`wear-pill text-[11px] font-semibold uppercase tracking-[0.12em] ${
-                isActive ? 'wear-pill-active' : ''
+              className={`filter-chip text-[11px] font-semibold uppercase tracking-[0.08em] ${
+                isActive ? 'filter-chip-active' : ''
               }`}
             >
               {SOURCE_META[sourceId] ?? sourceId}

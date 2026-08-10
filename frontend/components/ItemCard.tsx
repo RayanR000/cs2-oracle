@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 
 interface ItemCardProps {
   itemId: string;
@@ -10,7 +11,7 @@ interface ItemCardProps {
   currentPrice?: number;
   priceChange7d?: number;
   annotation?: string;
-  pinned?: boolean;
+  footer?: ReactNode;
 }
 
 export default function ItemCard({
@@ -21,29 +22,28 @@ export default function ItemCard({
   currentPrice,
   priceChange7d,
   annotation,
-  pinned = false,
+  footer,
 }: ItemCardProps) {
   return (
     <Link
-      href={`/items/${itemId}`}
-      className="relative block bg-stock border border-border rounded-sm overflow-hidden transition-colors duration-250 hover:border-border-accent hover:bg-surface group"
+      href={`/items/${encodeURIComponent(itemId)}`}
+      className="relative block bg-stock border border-border rounded-[var(--radius-sm)] overflow-hidden transition-colors duration-200 hover:border-border-accent hover:bg-surface group"
     >
-      {pinned && <span aria-hidden className="sounding-rule" />}
-      <span aria-hidden className="card-sweep" />
-
-      <div className="px-4 pt-4">
-        <div className="flex items-baseline justify-between gap-2 mb-2">
-          <span className="dive-tag text-paper-tertiary">{type}</span>
+      <div className="px-4 pt-3.5 pb-3">
+        <div className="flex items-baseline justify-between gap-2 mb-1">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-paper-tertiary">
+            {type}
+          </span>
           {annotation && (
-            <span className="dive-tag text-paper-muted">{annotation}</span>
+            <span className="text-[10px] text-paper-muted">{annotation}</span>
           )}
         </div>
-        <h3 className="text-[13px] font-semibold text-paper tracking-tight line-clamp-1 mb-3">
+        <h3 className="text-[13px] font-semibold text-paper tracking-tight line-clamp-1">
           {name}
         </h3>
       </div>
 
-      <div className="aspect-square mx-4 mb-4 bg-recess rounded-xs flex items-center justify-center p-6 overflow-hidden">
+      <div className="mx-4 mb-3.5 aspect-square bg-recess rounded-[var(--radius-xs)] flex items-center justify-center p-6 overflow-hidden">
         {imageUrl ? (
           <img
             src={imageUrl}
@@ -52,7 +52,7 @@ export default function ItemCard({
             className="max-w-full max-h-full object-contain transition-transform duration-500 ease-out group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="dive-tag text-paper-muted">No Plate</div>
+          <span className="text-xs text-paper-muted">No image</span>
         )}
       </div>
 
@@ -62,7 +62,7 @@ export default function ItemCard({
         </p>
         {priceChange7d !== undefined && (
           <span
-            className="inline-block px-1.5 py-0.5 rounded-xs font-data text-[11px] font-semibold"
+            className="inline-block px-1.5 py-0.5 rounded-[var(--radius-xs)] font-data text-[11px] font-semibold"
             style={{
               backgroundColor: priceChange7d >= 0 ? 'var(--up-subtle)' : 'var(--down-subtle)',
               color: priceChange7d >= 0 ? 'var(--up)' : 'var(--down)',
@@ -72,6 +72,8 @@ export default function ItemCard({
           </span>
         )}
       </div>
+
+      {footer}
     </Link>
   );
 }

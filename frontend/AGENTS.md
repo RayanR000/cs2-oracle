@@ -25,13 +25,15 @@ Analytical, precise, calm. Every element clarifies signal from noise.
 ## Theming
 - **There are two themes.** `:root` holds light, `[data-theme="dark"]` holds dark.
   `app/layout.tsx` sets `data-theme="dark"` on `<html>` and an inline script overrides it
-  from `localStorage.theme`. **A new token must be defined in both blocks** or it silently
-  falls back to the light value in dark mode.
-- Accent is derived, not hardcoded: `--brand-hue: 190` and `--brand-chroma: 0.12` on
-  `:root` feed `--brand`, which is `oklch(50% …)` in light and `oklch(62% …)` in dark.
-  `--accent-primary` aliases `--brand`; the Tailwind `accent` color maps to it.
-- Data colors flip lightness by theme (`--data-up` is `oklch(50% 0.12 155)` light,
-  `oklch(62% 0.14 155)` dark). Never write a data color literal.
+  from `localStorage.theme`. Fresh sessions default to **dark** (the brand's primary;
+  `ThemeProvider` no longer falls back to the system preference). **A new token must be
+  defined in both blocks** or it silently falls back to the light value in dark mode.
+- **One accent blue, no derivation.** `--accent` is a literal oklch value per theme
+  (hue 250 in light, 250 in dark). It owns interaction *and* the forecast band; nothing
+  else may use it. There is no `--brand` indirection anymore.
+- Data colors flip lightness by theme (`--up`/`--down` are `oklch(42% …)` light,
+  `oklch(65% …)` dark). Green/red are for price deltas only — never for emphasis.
+  Never write a data color literal.
 
 ## Typography
 - Inter (`--font-sans`) for UI, JetBrains Mono (`--font-mono`) for data. No display fonts.

@@ -1,19 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import {
-  Area,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { Header, PriceSourceFilter } from '@/components';
+import Link from 'next/link';
+import { Header, PriceSourceFilter, PriceChart } from '@/components';
+import type { ChartSeries, ForecastCorridor } from '@/components/PriceChart';
 import {
   getItem,
   getItemPrediction,
@@ -72,14 +63,6 @@ interface ChartRow {
 const TIME_RANGES = ['24h', '7d', '30d', 'all'] as const;
 type TimeRange = (typeof TIME_RANGES)[number];
 
-/* Dive-stage depths: the deeper the range, the darker the water behind the chart. */
-const RANGE_DEPTH: Record<TimeRange, string> = {
-  '24h': 'var(--surface)',
-  '7d': 'var(--stock)',
-  '30d': 'var(--ground)',
-  all: 'var(--recess)',
-};
-
 const FORECAST_PERIODS = ['3_days', '7_days', '14_days', '30_days'] as const;
 type ForecastPeriod = (typeof FORECAST_PERIODS)[number];
 const FORECAST_DAYS: Record<ForecastPeriod, number> = {
@@ -98,8 +81,6 @@ const SOURCE_META: Record<string, string> = {
   steam: 'Steam',
   csfloat: 'CSFloat',
 };
-
-const MONO = 'var(--font-jetbrains-mono), monospace';
 
 function summarizeHistory(history: PricePoint[]) {
   if (!history.length) return { currentPrice: null, priceChange24h: null, volume24h: null };
@@ -158,28 +139,6 @@ function buildSourceChartData(sourceData: MultiSourcePrices | null, selectedSour
   return [...buckets.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
-function appendForecastBand(
-  data: ChartRow[],
-  prediction: PredictionResponse | null,
-  primarySource: string,
-  period: ForecastPeriod
-): ChartRow[] {
-  if (!prediction?.forecast || data.length === 0) return data;
-  const f = prediction.forecast;
-  const last = data[data.length - 1];
-  const lastPrice = typeof last[primarySource] === 'number' ? (last[primarySource] as number) : null;
-  if (lastPrice == null) return data;
-
-  const endTs = last.timestamp + FORECAST_DAYS[period] * 24 * 60 * 60 * 1000;
-  const endLabel = new Date(endTs).toLocaleDateString([], { month: 'short', day: 'numeric' });
-
-  const rows = data.map((r) =>
-    r === last ? { ...r, q10: lastPrice, q90span: 0, q50: lastPrice } : r
-  );
-  rows.push({ label: endLabel, timestamp: endTs, q10: f.low, q90span: f.high - f.low, q50: f.mid });
-  return rows;
-}
-
 function formatCurrency(value: number | null | undefined) {
   if (value == null || Number.isNaN(value)) return '\u2014';
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -195,50 +154,6 @@ function formatVolume(value: number | null | undefined) {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
   return `${value.toFixed(0)}`;
-}
-
-interface StrataTooltipItem {
-  dataKey: string;
-  value: number | string | null;
-  color: string;
-  payload?: ChartRow;
-}
-
-function StrataTooltip({ active, payload }: { active?: boolean; payload?: StrataTooltipItem[] }) {
-  if (!active || !payload?.length) return null;
-  const first = payload[0];
-  if (first?.value == null) return null;
-
-  const label = first.payload?.label;
-  const rows = payload.filter(
-    (p) => p.value != null && p.dataKey !== 'q10' && p.dataKey !== 'q90span'
-  );
-
-  return (
-    <div className="bg-stock border border-border rounded-sm px-3 py-2.5 min-w-[180px]">
-      <div className="dive-tag text-paper-tertiary mb-2">{label}</div>
-      <div className="space-y-1">
-        {rows.map((p) => (
-          <div key={String(p.dataKey)} className="flex items-center justify-between gap-6">
-            <span
-              className="font-data text-[11px] flex items-center gap-2"
-              style={{ color: p.dataKey === 'q50' ? 'var(--thermocline)' : 'var(--paper-tertiary)' }}
-            >
-              <span
-                aria-hidden
-                className="w-2 h-[2px] rounded-full inline-block"
-                style={{ backgroundColor: p.dataKey === 'q50' ? 'var(--thermocline)' : p.color }}
-              />
-              {p.dataKey === 'q50' ? 'q50 forecast' : SOURCE_META[String(p.dataKey)] ?? String(p.dataKey)}
-            </span>
-            <span className="font-data text-xs text-paper">
-              {formatCurrency(Number(p.value))}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 export default function ItemDetailPage() {
@@ -366,21 +281,37 @@ export default function ItemDetailPage() {
   );
 
   const showCorridor = timeRange === '30d' || timeRange === 'all';
-  const chartData = useMemo(
-    () =>
-      showCorridor
-        ? appendForecastBand(rawChartData, predictions[forecastPeriod] ?? null, primarySource, forecastPeriod)
-        : rawChartData,
-    [rawChartData, showCorridor, predictions, forecastPeriod, primarySource]
-  );
+  const activePrediction = showCorridor ? (predictions[forecastPeriod] ?? null) : null;
 
-  // The forecast row sits at the far right of the profile; the water darkens
-  // from the last real close onward — the mesophotic zone.
-  const forecastZonePct = useMemo(() => {
-    const last = chartData[chartData.length - 1];
-    if (chartData.length < 2 || typeof last?.q50 !== 'number') return null;
-    return ((chartData.length - 1) / chartData.length) * 100;
-  }, [chartData]);
+  const chartSeries: ChartSeries[] = useMemo(() => {
+    const build = (source: string, opts: { primary?: boolean; dashed?: boolean } = {}) => {
+      const points = rawChartData
+        .filter((r) => typeof r[source] === 'number')
+        .map((r) => ({ t: r.timestamp, price: r[source] as number }));
+      if (!points.length) return null;
+      return {
+        key: source,
+        label: SOURCE_META[source] ?? source,
+        points,
+        ...opts,
+      };
+    };
+    const series = [build(primarySource, { primary: true })];
+    for (const source of otherSources) series.push(build(source, { dashed: true }));
+    return series.filter((s): s is ChartSeries => s != null);
+  }, [rawChartData, primarySource, otherSources]);
+
+  const corridor: ForecastCorridor | null = useMemo(() => {
+    if (!activePrediction?.forecast || rawChartData.length === 0) return null;
+    const last = rawChartData[rawChartData.length - 1];
+    return {
+      t0: last.timestamp,
+      t1: last.timestamp + FORECAST_DAYS[forecastPeriod] * 24 * 60 * 60 * 1000,
+      q10: activePrediction.forecast.low,
+      q50: activePrediction.forecast.mid,
+      q90: activePrediction.forecast.high,
+    };
+  }, [activePrediction, rawChartData, forecastPeriod]);
 
   const summary = summarizeHistory(history);
   const latestPrice = summary.currentPrice;
@@ -395,14 +326,14 @@ export default function ItemDetailPage() {
         <Header />
         <div className="max-w-6xl mx-auto px-6 py-8">
           <div className="flex items-center gap-4 mb-8">
-            <div className="w-16 h-16 rounded-xs bg-stock animate-pulse" />
+            <div className="w-16 h-16 rounded-[var(--radius-xs)] bg-stock animate-pulse" />
             <div className="flex-1">
-              <div className="h-8 w-64 bg-stock rounded-xs animate-pulse mb-2" />
-              <div className="h-4 w-40 bg-recess rounded-xs animate-pulse" />
+              <div className="h-8 w-64 bg-stock rounded-[var(--radius-xs)] animate-pulse mb-2" />
+              <div className="h-4 w-40 bg-recess rounded-[var(--radius-xs)] animate-pulse" />
             </div>
           </div>
-          <div className="bg-stock border border-border rounded-sm p-6">
-            <div className="h-[380px] bg-recess/60 rounded-xs animate-pulse" />
+          <div className="bg-stock border border-border rounded-[var(--radius-sm)] p-6">
+            <div className="h-[380px] bg-recess/60 rounded-[var(--radius-xs)] animate-pulse" />
           </div>
         </div>
       </div>
@@ -416,16 +347,16 @@ export default function ItemDetailPage() {
         <div className="max-w-6xl mx-auto px-6 py-8">
           <Link
             href="/market"
-            className="dive-tag text-ink hover:text-ink-hover transition-colors duration-200 mb-6 inline-block"
+            className="col-head text-paper-secondary hover:text-paper transition-colors duration-200 mb-6 inline-block"
           >
-            &larr; Catalog
+            &larr; Market
           </Link>
-          <div className="bg-stock border border-border rounded-sm p-10 text-center">
+          <div className="bg-stock border border-border rounded-[var(--radius-sm)] p-10 text-center">
             <h1 className="text-title text-paper mb-2">Item unavailable</h1>
             <p className="text-sm text-paper-secondary mb-6">
               {error || 'No backend item data was returned for this id.'}
             </p>
-            <Link href="/market" className="btn btn-secondary">
+            <Link href="/market" className="btn-secondary inline-block">
               Back to Market
             </Link>
           </div>
@@ -441,14 +372,14 @@ export default function ItemDetailPage() {
       <div className="max-w-6xl mx-auto px-6 py-8">
         <Link
           href="/market"
-          className="dive-tag text-ink hover:text-ink-hover transition-colors duration-200 mb-6 inline-block"
+          className="col-head text-paper-secondary hover:text-paper transition-colors duration-200 mb-6 inline-block"
         >
-          &larr; Catalog
+          &larr; Market
         </Link>
 
-        {/* Specimen header */}
+        {/* Item header */}
         <div className="mb-6">
-          <span className="dive-tag text-paper-tertiary mb-2 block">{item.type}</span>
+          <span className="col-head text-paper-tertiary mb-2 block">{item.type}</span>
           <h1 className="text-headline text-paper mb-2">{item.name}</h1>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-data text-xs text-paper-tertiary">
             <span>{itemId}</span>
@@ -459,49 +390,49 @@ export default function ItemDetailPage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Primary plate — strata chart + wear tray */}
+          {/* Price chart + variants */}
           <div className="lg:col-span-2">
-            <div className="dive-card relative overflow-hidden">
-              <span aria-hidden className="sounding-rule" />
-              <span aria-hidden className="card-sweep" />
+            <div className="widget-block relative overflow-hidden">
               <div className="flex items-center justify-between px-4 py-2.5 border-b border-divider">
-                <span className="dive-tag text-paper-tertiary">Dive Profile &mdash; Price History</span>
-                <span className="dive-tag text-paper-muted">dive {itemId}</span>
+                <span className="col-head text-paper-tertiary">Price History &amp; Forecast</span>
+                <span className="font-data text-[11px] text-paper-muted">{itemId}</span>
               </div>
 
               <div className="p-4">
                 {/* Time ranges + forecast horizon */}
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div className="flex gap-1">
-                    {TIME_RANGES.map((range) => (
-                      <button
-                        key={range}
-                        onClick={() => setTimeRange(range)}
-                        className={`dive-tag px-2.5 py-1.5 rounded-xs transition-colors duration-200 ${
-                          timeRange === range
-                            ? 'text-ink bg-ink-subtle'
-                            : 'text-paper-tertiary hover:text-paper'
-                        }`}
-                      >
-                        {range}
-                      </button>
-                    ))}
+                    {TIME_RANGES.map((range) => {
+                      const active = timeRange === range;
+                      return (
+                        <button
+                          key={range}
+                          onClick={() => setTimeRange(range)}
+                          className={`filter-chip text-[11px] font-semibold uppercase tracking-[0.08em] ${
+                            active ? 'filter-chip-active' : ''
+                          }`}
+                        >
+                          {range}
+                        </button>
+                      );
+                    })}
                   </div>
                   {showCorridor && hasForecast && (
                     <div className="flex gap-1">
-                      {FORECAST_PERIODS.map((p) => (
-                        <button
-                          key={p}
-                          onClick={() => setForecastPeriod(p)}
-                          className={`dive-tag px-2.5 py-1.5 rounded-xs transition-colors duration-200 ${
-                            forecastPeriod === p
-                              ? 'text-ink bg-ink-subtle'
-                              : 'text-paper-tertiary hover:text-paper'
-                          }`}
-                        >
-                          {FORECAST_DAYS[p]}d
-                        </button>
-                      ))}
+                      {FORECAST_PERIODS.map((p) => {
+                        const active = forecastPeriod === p;
+                        return (
+                          <button
+                            key={p}
+                            onClick={() => setForecastPeriod(p)}
+                            className={`filter-chip text-[11px] font-semibold uppercase tracking-[0.08em] ${
+                              active ? 'filter-chip-active' : ''
+                            }`}
+                          >
+                            {FORECAST_DAYS[p]}d
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -515,75 +446,13 @@ export default function ItemDetailPage() {
                   />
                 </div>
 
-                {/* Dive profile chart */}
-                {chartData.length > 0 ? (
-                  <div
-                    className="relative rounded-sm p-2 transition-colors duration-500"
-                    style={{ backgroundColor: RANGE_DEPTH[timeRange] }}
-                  >
-                    {forecastZonePct !== null && (
-                      <div
-                        aria-hidden
-                        className="absolute inset-0 rounded-sm pointer-events-none"
-                        style={{
-                          backgroundImage: `linear-gradient(90deg, transparent ${forecastZonePct}%, var(--recess) 100%)`,
-                        }}
-                      />
-                    )}
-                    <ResponsiveContainer width="100%" height={364}>
-                      <ComposedChart data={chartData}>
-                      <CartesianGrid horizontal stroke="var(--grid)" strokeWidth={1} vertical={false} />
-                      <XAxis
-                        dataKey="label"
-                        tick={{ fontSize: 11, fill: 'var(--paper-tertiary)', fontFamily: MONO }}
-                        axisLine={{ stroke: 'var(--border)' }}
-                        tickLine={false}
-                        minTickGap={40}
-                      />
-                      <YAxis
-                        tick={{ fontSize: 11, fill: 'var(--paper-tertiary)', fontFamily: MONO }}
-                        axisLine={false}
-                        tickLine={false}
-                        width={64}
-                        domain={['auto', 'auto']}
-                      />
-                      <Tooltip content={<StrataTooltip />} cursor={{ stroke: 'var(--border)', strokeDasharray: '3 3' }} />
-                      <Area dataKey="q10" stackId="corridor" stroke="none" fill="transparent" connectNulls isAnimationActive={false} />
-                      <Area
-                        dataKey="q90span"
-                        stackId="corridor"
-                        stroke="none"
-                        fill="var(--thermocline)"
-                        fillOpacity={0.24}
-                        connectNulls
-                        isAnimationActive={false}
-                      />
-                      <Line dataKey="q50" stroke="var(--thermocline)" strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
-                      <Line
-                        dataKey={primarySource}
-                        stroke="var(--paper)"
-                        strokeWidth={1.5}
-                        dot={false}
-                        connectNulls
-                        isAnimationActive={false}
-                        name={SOURCE_META[primarySource] ?? primarySource}
-                      />
-                      {otherSources.map((source) => (
-                        <Line
-                          key={source}
-                          dataKey={source}
-                          stroke="var(--paper-tertiary)"
-                          strokeWidth={1.25}
-                          strokeDasharray="4 3"
-                          dot={false}
-                          connectNulls
-                          isAnimationActive={false}
-                          name={SOURCE_META[source] ?? source}
-                        />
-                      ))}
-                    </ComposedChart>
-                    </ResponsiveContainer>
-                  </div>
+                {/* Price chart */}
+                {chartSeries.length > 0 ? (
+                  <PriceChart
+                    series={chartSeries}
+                    corridor={corridor}
+                    height={364}
+                  />
                 ) : (
                   <div className="flex items-center justify-center h-[380px] text-sm text-paper-tertiary">
                     {hasPriceData
@@ -594,10 +463,10 @@ export default function ItemDetailPage() {
               </div>
             </div>
 
-            {/* Wear tray */}
+            {/* Variants */}
             {variants.length > 1 && (
               <div className="mt-6">
-                <div className="dive-tag text-paper-tertiary mb-3">Wear Tray</div>
+                <div className="col-head text-paper-tertiary mb-3">Variants</div>
                 <div className="flex flex-wrap gap-1.5">
                   {variants.map((v) => {
                     const isActive = v.item_id === itemId;
@@ -605,9 +474,9 @@ export default function ItemDetailPage() {
                       <Link
                         key={v.item_id}
                         href={`/items/${encodeURIComponent(v.item_id)}`}
-                        className={`wear-pill ${isActive ? 'wear-pill-active' : ''}`}
+                        className={`filter-chip ${isActive ? 'filter-chip-active' : ''}`}
                       >
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.12em]">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.08em]">
                           {v.quality}
                         </span>
                         <span className="font-data text-xs">
@@ -621,15 +490,15 @@ export default function ItemDetailPage() {
             )}
           </div>
 
-          {/* Sidebar — curator tag, ledger stats, signals */}
+          {/* Sidebar — forecast, ledger stats, signals */}
           <aside className="space-y-6">
-            {/* Curator tag */}
-            <div className="bg-stock border border-border rounded-sm relative">
+            {/* Forecast */}
+            <div className="widget-block relative">
               <div className="flex items-center justify-between px-4 py-2.5 border-b border-divider">
-                <span className="dive-tag text-thermocline">Dive Log Entry</span>
+                <span className="col-head text-accent">Forecast</span>
               </div>
               {hasForecast ? (
-                <>
+                <div>
                   <div className="divide-y divide-divider">
                     {FORECAST_PERIODS.map((p) => {
                       const f = predictions[p]?.forecast;
@@ -637,11 +506,11 @@ export default function ItemDetailPage() {
                       return (
                         <div key={p} className="px-4 py-3 flex items-baseline justify-between gap-4">
                           <div className="flex items-baseline gap-2">
-                            <span className="dive-tag text-paper-tertiary">{FORECAST_DAYS[p]}d</span>
+                            <span className="col-head text-paper-tertiary">{FORECAST_DAYS[p]}d</span>
                             <span className="font-data text-[10px] text-paper-muted">q10&ndash;q90</span>
                           </div>
                           <div className="text-right">
-                            <div className="text-data-lg text-thermocline leading-none">
+                            <div className="text-data-lg text-accent leading-none">
                               {formatCurrency(f.mid)}
                             </div>
                             <div className="font-data text-[11px] text-paper-tertiary mt-1">
@@ -666,13 +535,12 @@ export default function ItemDetailPage() {
                       </p>
                     )}
                   </div>
-                </>
+                </div>
               ) : (
                 <div className="px-4 py-6">
-                  <div className="flex items-center gap-3">
-                    <span aria-hidden className="text-thermocline/60 font-data text-sm leading-none">&#8212;</span>
-                    <p className="text-sm text-paper-secondary">Below working depth &mdash; no signal at this depth.</p>
-                  </div>
+                  <p className="text-sm text-paper-secondary">
+                    No forecast on record for this item.
+                  </p>
                   <p className="text-[10px] font-data text-paper-muted mt-2">
                     Forecasts appear once the daily pipeline processes this item.
                   </p>
@@ -681,9 +549,9 @@ export default function ItemDetailPage() {
             </div>
 
             {/* Ledger stats */}
-            <div className="bg-stock border border-border rounded-sm">
+            <div className="widget-block">
               <div className="px-4 py-2.5 border-b border-divider">
-                <span className="dive-tag text-paper-tertiary">Dive Log</span>
+                <span className="col-head text-paper-tertiary">Stats</span>
               </div>
               <div className="divide-y divide-divider">
                 <LedgerRow
@@ -699,7 +567,7 @@ export default function ItemDetailPage() {
                   value={
                     hasPriceData && summary.priceChange24h != null ? (
                       <span
-                        className="inline-block px-1.5 py-0.5 rounded-xs font-data text-[11px] font-semibold"
+                        className="inline-block px-1.5 py-0.5 rounded-[var(--radius-xs)] font-data text-[11px] font-semibold"
                         style={{
                           backgroundColor: summary.priceChange24h >= 0 ? 'var(--up-subtle)' : 'var(--down-subtle)',
                           color: summary.priceChange24h >= 0 ? 'var(--up)' : 'var(--down)',
@@ -758,16 +626,16 @@ export default function ItemDetailPage() {
             </div>
 
             {/* Signals */}
-            <div className="bg-stock border border-border rounded-sm">
+            <div className="widget-block">
               <div className="px-4 py-2.5 border-b border-divider">
-                <span className="dive-tag text-paper-tertiary">Signals</span>
+                <span className="col-head text-paper-tertiary">Signals</span>
               </div>
               <div className="px-4 py-3">
                 {hasPriceData && trendFactors.length ? (
                   <ul className="space-y-2">
                     {trendFactors.map((factor) => (
                       <li key={factor} className="text-sm text-paper leading-snug flex gap-2">
-                        <span aria-hidden className="text-ink font-data text-xs leading-snug mt-0.5">&#9642;</span>
+                        <span aria-hidden className="text-accent font-data text-xs leading-snug mt-0.5">&#9642;</span>
                         {factor}
                       </li>
                     ))}
@@ -782,9 +650,9 @@ export default function ItemDetailPage() {
 
             {/* Event impacts */}
             {eventImpacts.length > 0 && (
-              <div className="bg-stock border border-border rounded-sm">
+              <div className="widget-block">
                 <div className="px-4 py-2.5 border-b border-divider">
-                  <span className="dive-tag text-paper-tertiary">Event Impacts</span>
+                  <span className="col-head text-paper-tertiary">Event Impacts</span>
                 </div>
                 <div className="divide-y divide-divider">
                   {eventImpacts.slice(0, 5).map((imp) => (
@@ -811,14 +679,14 @@ export default function ItemDetailPage() {
 
             {/* Forecast drivers */}
             {featureImportance && Object.keys(featureImportance.horizons).length > 0 && (
-              <div className="bg-stock border border-border rounded-sm">
+              <div className="widget-block">
                 <div className="px-4 py-2.5 border-b border-divider">
-                  <span className="dive-tag text-paper-tertiary">Forecast Drivers</span>
+                  <span className="col-head text-paper-tertiary">Forecast Drivers</span>
                 </div>
                 <div className="px-4 py-3 space-y-4">
                   {Object.entries(featureImportance.horizons).map(([horizon, features]) => (
                     <div key={horizon}>
-                      <div className="dive-tag text-paper-muted mb-1.5">{horizon}d horizon</div>
+                      <div className="col-head text-paper-muted mb-1.5">{horizon}d horizon</div>
                       <div className="space-y-1">
                         {features.slice(0, 5).map((fi) => (
                           <div key={fi.feature} className="flex items-center gap-2 text-xs">
@@ -850,7 +718,7 @@ function num(value: unknown): number | null {
 function LedgerRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="px-4 py-3 flex items-center justify-between gap-4">
-      <span className="dive-tag text-paper-tertiary">{label}</span>
+      <span className="col-head text-paper-tertiary">{label}</span>
       {value}
     </div>
   );

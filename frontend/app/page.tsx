@@ -1,9 +1,9 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, useMemo, useRef } from 'react';
-import { Header, ItemCard, Search, ExhibitStrata } from '@/components';
+import Link from 'next/link';
+import { useEffect, useState, useMemo } from 'react';
+import { Header, ItemCard, Search, MiniPriceChart } from '@/components';
 import {
   getTrendingItems,
   getItemsCount,
@@ -20,7 +20,7 @@ import {
 
 type LoadStatus = 'loading' | 'ready' | 'unavailable';
 
-interface ExhibitData {
+interface LeadChartData {
   history: PricePoint[];
   prediction: { low: number; mid: number; high: number } | null;
 }
@@ -44,7 +44,7 @@ function formatLastClose(iso: string | null): string | null {
 }
 
 /**
- * How each Pesaran-Timmermann verdict is stated on the placard.
+ * How each Pesaran-Timmermann verdict is stated on the strip.
  *
  * `no_skill` is deliberately not coloured as a failure and not softened into a
  * pending state: it is a completed measurement with a null result, and the
@@ -88,7 +88,7 @@ const VERDICT_COPY: Record<
 };
 
 /**
- * The horizon shown on the placard. Fixed at 7d — the product's primary — and
+ * The horizon shown on the strip. Fixed at 7d — the product's primary — and
  * NOT the best-scoring one, because picking the strongest verdict out of four
  * horizons is the multiple-testing problem the t > 3 hurdle exists to price in.
  */
@@ -111,10 +111,8 @@ export default function Home() {
   const [marketStatus, setMarketStatus] = useState<LoadStatus>('loading');
   const [headline, setHeadline] = useState<AccuracyHeadline | null>(null);
   const [accuracyStatus, setAccuracyStatus] = useState<LoadStatus>('loading');
-  const [exhibitData, setExhibitData] = useState<ExhibitData | null>(null);
-  const [exhibitStatus, setExhibitStatus] = useState<LoadStatus>('loading');
-  const [exhibitVisible, setExhibitVisible] = useState(true);
-  const exhibitRef = useRef<HTMLAnchorElement>(null);
+  const [leadData, setLeadData] = useState<LeadChartData | null>(null);
+  const [leadStatus, setLeadStatus] = useState<LoadStatus>('loading');
 
   useEffect(() => {
     let cancelled = false;
@@ -141,7 +139,7 @@ export default function Home() {
       try {
         const res = await getAccuracyHeadline();
         if (cancelled) return;
-        // A verdict is the minimum for the placard. Interval coverage may be
+        // A verdict is the minimum for the strip. Interval coverage may be
         // absent on an older row without making the verdict unpublishable.
         if (pickPlacardHorizon(res)) {
           setHeadline(res);
@@ -162,18 +160,18 @@ export default function Home() {
     };
   }, []);
 
-  const heroItem = useMemo(() => {
+  const leadItem = useMemo(() => {
     if (trending.length === 0) return null;
     return trending.find((i) => i.type === 'skin' || i.type === 'knife') ?? trending[0];
   }, [trending]);
 
   useEffect(() => {
-    if (!heroItem) return;
-    const itemId = heroItem.item_id;
+    if (!leadItem) return;
+    const itemId = leadItem.item_id;
     let cancelled = false;
 
-    async function fetchExhibitData() {
-      setExhibitStatus('loading');
+    async function fetchLeadChart() {
+      setLeadStatus('loading');
       const [histRes, predRes] = await Promise.allSettled([
         getPriceHistory(itemId, 120, 0, 120),
         getItemPrediction(itemId, '7_days'),
@@ -184,7 +182,7 @@ export default function Home() {
         ? (histRes.value as PricePoint[])
         : [];
 
-      let prediction: ExhibitData['prediction'] = null;
+      let prediction: LeadChartData['prediction'] = null;
       if (predRes.status === 'fulfilled' && predRes.value && !Array.isArray(predRes.value)) {
         const p = predRes.value as Record<string, unknown>;
         const low = p.forecast_low;
@@ -196,39 +194,29 @@ export default function Home() {
       }
 
       if (cancelled) return;
-      setExhibitData({ history, prediction });
-      setExhibitStatus('ready');
+      setLeadData({ history, prediction });
+      setLeadStatus('ready');
     }
 
-    fetchExhibitData();
+    fetchLeadChart();
     return () => {
       cancelled = true;
     };
-  }, [heroItem]);
-
-  useEffect(() => {
-    const el = exhibitRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver(([entry]) => {
-      setExhibitVisible(entry.isIntersecting);
-    });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [heroItem]);
+  }, [leadItem]);
 
   const sideItems = useMemo(
-    () => trending.filter((i) => i.item_id !== heroItem?.item_id).slice(0, 3),
-    [trending, heroItem]
+    () => trending.filter((i) => i.item_id !== leadItem?.item_id).slice(0, 3),
+    [trending, leadItem]
   );
 
   const lastCloseLabel = useMemo(() => {
-    const h = exhibitData?.history ?? [];
+    const h = leadData?.history ?? [];
     if (!h.length) return null;
     const sorted = [...h].sort(
       (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
     );
     return formatLastClose(sorted[sorted.length - 1].timestamp);
-  }, [exhibitData]);
+  }, [leadData]);
 
   const placard = pickPlacardHorizon(headline);
   const verdict = placard ? VERDICT_COPY[placard.verdict] ?? VERDICT_COPY.untested : null;
@@ -243,154 +231,44 @@ export default function Home() {
       <Header />
 
       <main className="max-w-6xl mx-auto px-6">
-        {/* --- SURFACE ZONE: the depth axis rules every line below --- */}
+        {/* --- STATEMENT --- */}
         <section className="pt-14 pb-14 lg:pt-20 lg:pb-16">
-          <div className="lg:grid lg:grid-cols-[56px_minmax(0,1fr)] lg:gap-8">
-            {/* Depth ruler — the instrument's one true axis */}
-            <div aria-hidden className="hidden lg:block relative">
-              <div className="absolute top-0 bottom-0 left-6 w-px bg-grid">
-                {[
-                  { top: '0%', label: 'SURFACE' },
-                  { top: '33.33%', label: 'THERMOCLINE' },
-                  { top: '66.66%', label: 'MESOPHOTIC' },
-                  { top: '100%', label: 'THE FLOOR' },
-                ].map((tick) => (
-                  <div key={tick.label} className="absolute -translate-y-1/2" style={{ top: tick.top }}>
-                    <span className="absolute top-0 left-0 w-2 h-px bg-border" />
-                    <span
-                      className="absolute top-0 right-2 whitespace-nowrap font-data text-[9px] tracking-widest text-paper-muted leading-none"
-                      style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', transformOrigin: 'center' }}
-                    >
-                      {tick.label}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
+          <span className="col-head text-paper-tertiary mb-5 block">CS2 Oracle</span>
+          <h1 className="text-display text-paper mb-6 max-w-3xl">
+            Thirteen years of CS2 prices, read one item at a time.
+          </h1>
+          <p className="text-base text-paper-secondary max-w-xl leading-relaxed mb-8">
+            Daily closes from seven markets, a seven-day forecast band per item, and the
+            model&rsquo;s own accuracy published in the same ledger &mdash; every claim
+            carries its backtest.
+          </p>
 
-            <div className="min-w-0">
-              {/* Placard */}
-              <span className="dive-tag text-paper-tertiary mb-6 block">The Deep Dive</span>
-              <h1 className="text-display text-paper mb-6">
-                Thirteen years of CS2 prices, measured at depth.
-              </h1>
-              <p className="text-base text-paper-secondary max-w-lg leading-relaxed mb-8">
-                Every item is a dive &mdash; its price history read as a profile through
-                the water, its forecast drawn as the thermocline band where certainty
-                changes, and the instrument&rsquo;s own accuracy kept in the same dive log.
-              </p>
+          <Search
+            fetchOptions={(query) => searchItems(query)}
+            onSelect={(option) =>
+              router.push(`/items/${encodeURIComponent(option.item_id)}`)
+            }
+          />
 
-              {/* Finding aid */}
-              <Search
-                fetchOptions={(query) => searchItems(query)}
-                onSelect={(option) => router.push(`/items/${encodeURIComponent(option.item_id)}`)}
-              />
-
-              {/* The surface reading — the featured dive under the drifting snow */}
-              <div className="mt-10">
-                {marketStatus === 'loading' ? (
-                  <div className="dive-card overflow-hidden">
-                    <div className="flex items-center justify-between px-4 py-2.5 border-b border-divider">
-                      <div className="h-2.5 w-28 bg-surface rounded-xs animate-pulse" />
-                      <div className="h-2.5 w-24 bg-surface rounded-xs animate-pulse" />
-                    </div>
-                    <div className="grid md:grid-cols-[260px_minmax(0,1fr)]">
-                      <div className="aspect-square md:aspect-auto bg-recess flex items-center justify-center">
-                        <div className="w-24 h-24 bg-surface rounded-xs animate-pulse" />
-                      </div>
-                      <div className="p-4 flex flex-col gap-3">
-                        <div className="h-3 w-36 bg-surface rounded-xs animate-pulse" />
-                        <div className="h-40 bg-recess rounded-xs animate-pulse" />
-                      </div>
-                    </div>
-                  </div>
-                ) : heroItem ? (
-                  <Link
-                    href={`/items/${encodeURIComponent(heroItem.item_id)}`}
-                    ref={exhibitRef}
-                    className={`group block relative ${exhibitVisible ? '' : 'exhibit-hidden'}`}
-                  >
-                    <div className="dive-card overflow-hidden">
-                      <span aria-hidden className="sounding-rule" />
-                      <span aria-hidden className="card-sweep" />
-                      <div className="flex items-center justify-between px-4 py-2.5 border-b border-divider">
-                        <span className="dive-tag text-paper-tertiary">Featured Dive</span>
-                        <span className="flex items-center gap-2 dive-tag text-paper-muted">
-                          <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-paper-muted sonar-dot inline-block" />
-                          7 markets &middot; {lastCloseLabel ? `last close ${lastCloseLabel}` : 'daily'}
-                        </span>
-                      </div>
-                      <div className="grid md:grid-cols-[260px_minmax(0,1fr)]">
-                        <div className="relative bg-recess overflow-hidden aspect-square md:aspect-auto">
-                          {heroItem.icon_url ? (
-                            <img
-                              src={heroItem.icon_url}
-                              alt={heroItem.name}
-                              fetchPriority="high"
-                              className="w-full h-full object-contain p-8 transition-transform duration-500 ease-out group-hover:scale-[1.03]"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center p-8">
-                              <div className="dive-tag text-paper-muted">{heroItem.name}</div>
-                            </div>
-                          )}
-                          <div aria-hidden className="snow-drift" />
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <div className="flex items-end justify-between gap-4 px-4 pt-3.5 pb-1">
-                            <div className="min-w-0">
-                              <div className="text-[13px] font-semibold text-paper mb-1 truncate">
-                                {heroItem.name}
-                              </div>
-                              <div className="dive-tag text-paper-tertiary">{heroItem.type}</div>
-                            </div>
-                            <div className="font-data text-2xl text-paper shrink-0">
-                              ${heroItem.latest_price?.toFixed(2)}
-                            </div>
-                          </div>
-                          <ExhibitStrata
-                            history={exhibitData?.history ?? []}
-                            forecast={exhibitData?.prediction ?? null}
-                            loading={exhibitStatus === 'loading'}
-                            height={170}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </Link>
-                ) : (
-                  <div className="dive-card overflow-hidden">
-                    <div className="px-4 py-2.5 border-b border-divider">
-                      <span className="dive-tag text-paper-tertiary">Featured Dive</span>
-                    </div>
-                    <div className="aspect-square bg-recess flex items-center justify-center p-10">
-                      <span className="dive-tag text-paper-muted">No dive on record</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* The collection's headline record — published accuracy, cohort and horizon named */}
-          <div className="mt-12 lg:mt-16 lg:ml-24">
+          {/* --- ACCURACY STRIP --- */}
+          <div className="mt-12 lg:mt-16">
             {accuracyStatus === 'loading' ? (
-              <div className="bg-stock border border-border rounded-sm">
+              <div className="bg-stock border border-border rounded-[var(--radius-sm)]">
                 <div className="flex flex-col md:flex-row gap-6 p-6">
-                  <div className="h-5 w-32 bg-surface animate-pulse rounded-xs" />
-                  <div className="h-5 w-44 bg-surface animate-pulse rounded-xs" />
-                  <div className="h-5 w-28 bg-surface animate-pulse rounded-xs" />
+                  <div className="h-5 w-32 bg-surface animate-pulse rounded-[var(--radius-xs)]" />
+                  <div className="h-5 w-44 bg-surface animate-pulse rounded-[var(--radius-xs)]" />
+                  <div className="h-5 w-28 bg-surface animate-pulse rounded-[var(--radius-xs)]" />
                 </div>
               </div>
             ) : placard && verdict && headline ? (
               <Link
                 href="/accuracy"
-                className="group block bg-stock border border-border rounded-sm transition-colors duration-250 hover:border-border-accent hover:bg-surface"
+                className="block bg-stock border border-border rounded-[var(--radius-sm)] transition-colors duration-200 hover:border-border-accent hover:bg-surface"
               >
                 <div className="flex flex-col md:flex-row md:items-stretch divide-y md:divide-y-0 md:divide-x divide-divider">
                   {/* The published claim is the TEST, not the hit rate. */}
                   <div className="px-6 py-5 md:w-72">
-                    <div className="dive-tag text-paper-tertiary mb-2">
+                    <div className="col-head text-paper-tertiary mb-2">
                       Directional Verdict
                     </div>
                     <div
@@ -415,7 +293,7 @@ export default function Home() {
                   </div>
                   {/* Accuracy travels only as the triple that makes it readable. */}
                   <div className="px-6 py-5 flex-1">
-                    <div className="dive-tag text-paper-tertiary mb-2">
+                    <div className="col-head text-paper-tertiary mb-2">
                       Hit Rate vs Chance
                     </div>
                     <div className="text-data-lg text-paper">
@@ -433,7 +311,7 @@ export default function Home() {
                     </div>
                   </div>
                   <div className="px-6 py-5 md:w-44">
-                    <div className="dive-tag text-paper-tertiary mb-2">Coverage</div>
+                    <div className="col-head text-paper-tertiary mb-2">Coverage</div>
                     <div className="text-data-lg text-paper">
                       {coverage !== null ? `${coverage.toFixed(1)}%` : '\u2014'}
                     </div>
@@ -442,7 +320,7 @@ export default function Home() {
                     </div>
                   </div>
                   <div className="px-6 py-5 md:w-44">
-                    <div className="dive-tag text-paper-tertiary mb-2">Cohort</div>
+                    <div className="col-head text-paper-tertiary mb-2">Cohort</div>
                     <div className="text-data-lg text-paper">{headline.cohort}</div>
                     <div className="text-[10px] font-data text-paper-muted mt-1">
                       {placard.horizon_days != null ? `${placard.horizon_days}d` : '\u2014'}
@@ -453,50 +331,50 @@ export default function Home() {
                     </div>
                   </div>
                   <div className="px-6 py-5 md:w-44 flex items-center">
-                    <span className="dive-tag text-ink group-hover:text-ink-hover transition-colors duration-200">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-paper-secondary group-hover:text-paper transition-colors duration-200">
                       Full Backtest &rarr;
                     </span>
                   </div>
                 </div>
               </Link>
             ) : (
-              <div className="bg-stock border border-border rounded-sm px-6 py-5">
-                <span className="dive-tag text-paper-tertiary">Published Accuracy</span>
+              <div className="bg-stock border border-border rounded-[var(--radius-sm)] px-6 py-5">
+                <span className="col-head text-paper-tertiary">Published Accuracy</span>
                 <p className="text-sm text-paper-secondary mt-2">
-                  No backtest on record yet — the dive log records its errors at the same
-                  depth as its findings.
+                  No backtest on record yet &mdash; the ledger records the model&rsquo;s
+                  errors at the same weight as its findings.
                 </p>
               </div>
             )}
           </div>
         </section>
 
-        {/* --- FEATURED SPECIMENS --- */}
+        {/* --- FEATURED --- */}
         <section className="pb-14 lg:pb-16">
           <div className="flex items-end justify-between mb-6">
-            <h2 className="text-title text-paper">Featured Dives</h2>
+            <h2 className="text-title text-paper">Featured</h2>
             <Link
               href="/market"
-              className="dive-tag text-ink hover:text-ink-hover transition-colors duration-200"
+              className="text-[11px] font-semibold uppercase tracking-[0.08em] text-paper-secondary hover:text-paper transition-colors duration-200"
             >
-              View the Catalog &rarr;
+              Full Market &rarr;
             </Link>
           </div>
 
           {marketStatus === 'loading' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="bg-stock border border-border rounded-sm overflow-hidden">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="bg-stock border border-border rounded-[var(--radius-sm)] overflow-hidden">
                   <div className="aspect-square bg-surface animate-pulse" />
                   <div className="p-4 flex flex-col gap-2">
-                    <div className="h-3 w-16 bg-surface rounded-xs animate-pulse" />
-                    <div className="h-4 w-32 bg-surface rounded-xs animate-pulse" />
+                    <div className="h-3 w-16 bg-surface rounded-[var(--radius-xs)] animate-pulse" />
+                    <div className="h-4 w-32 bg-surface rounded-[var(--radius-xs)] animate-pulse" />
                   </div>
                 </div>
               ))}
             </div>
-          ) : marketStatus === 'unavailable' || sideItems.length === 0 ? (
-            <div className="bg-stock border border-border rounded-sm p-10 text-center">
+          ) : marketStatus === 'unavailable' || trending.length === 0 ? (
+            <div className="bg-stock border border-border rounded-[var(--radius-sm)] p-10 text-center">
               <p className="text-sm text-paper-secondary">
                 {marketStatus === 'unavailable'
                   ? 'Market data is unavailable right now — check back after the next daily archive update.'
@@ -504,7 +382,26 @@ export default function Home() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {leadItem && (
+                <ItemCard
+                  itemId={leadItem.item_id}
+                  name={leadItem.name}
+                  type={leadItem.type}
+                  imageUrl={leadItem.icon_url ?? undefined}
+                  currentPrice={leadItem.latest_price}
+                  annotation={
+                    lastCloseLabel ? `last close ${lastCloseLabel}` : 'daily'
+                  }
+                  footer={
+                    <MiniPriceChart
+                      history={leadData?.history ?? []}
+                      forecast={leadData?.prediction ?? null}
+                      loading={leadStatus === 'loading'}
+                    />
+                  }
+                />
+              )}
               {sideItems.map((item) => (
                 <ItemCard
                   key={item.item_id}
@@ -519,29 +416,29 @@ export default function Home() {
           )}
         </section>
 
-        {/* --- HOLDINGS SUMMARY --- */}
+        {/* --- COVERAGE LEDGER --- */}
         <section className="pb-16 lg:pb-24 border-t border-divider pt-12">
-          <h2 className="text-title text-paper mb-6">The Ascent Stops</h2>
-          <div className="bg-stock border border-border rounded-sm">
+          <h2 className="text-title text-paper mb-6">The Ledger</h2>
+          <div className="bg-stock border border-border rounded-[var(--radius-sm)]">
             <div className="flex flex-col md:flex-row divide-y md:divide-y-0 md:divide-x divide-divider">
               <div className="px-6 py-5 flex-1">
-                <div className="dive-tag text-paper-tertiary mb-3">Items Tracked</div>
+                <div className="col-head text-paper-tertiary mb-3">Items Tracked</div>
                 <div className="text-data-lg text-paper">
                   {itemsCount !== null ? itemsCount.toLocaleString() : '\u2014'}
                 </div>
               </div>
               <div className="px-6 py-5 flex-1">
-                <div className="dive-tag text-paper-tertiary mb-3">Markets</div>
+                <div className="col-head text-paper-tertiary mb-3">Markets</div>
                 <div className="text-data-lg text-paper">7</div>
                 <div className="text-[10px] font-data text-paper-muted mt-1">daily closes</div>
               </div>
               <div className="px-6 py-5 flex-1">
-                <div className="dive-tag text-paper-tertiary mb-3">Archive Depth</div>
+                <div className="col-head text-paper-tertiary mb-3">Archive Depth</div>
                 <div className="text-data-lg text-paper">13 yrs</div>
-                <div className="text-[10px] font-data text-paper-muted mt-1">of price depth</div>
+                <div className="text-[10px] font-data text-paper-muted mt-1">of price history</div>
               </div>
               <div className="px-6 py-5 flex-1">
-                <div className="dive-tag text-paper-tertiary mb-3">Cadence</div>
+                <div className="col-head text-paper-tertiary mb-3">Cadence</div>
                 <div className="text-data-lg text-paper">Daily</div>
                 <div className="text-[10px] font-data text-paper-muted mt-1">archived at 23:00 UTC</div>
               </div>
@@ -555,19 +452,24 @@ export default function Home() {
         <div className="max-w-6xl mx-auto px-6 py-10">
           <div className="flex flex-col sm:flex-row justify-between items-start gap-6">
             <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-xs border border-border bg-stock flex items-center justify-center">
-                <span className="font-data font-bold text-[7px] text-paper tracking-tighter">CS</span>
+              <div className="w-7 h-7 rounded-[var(--radius-xs)] border border-border bg-stock flex items-center justify-center">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
+                  <path d="M2 12V8.5M6 12V4M10 12V6.5" stroke="currentColor" className="text-paper" strokeWidth="1.5" strokeLinecap="round" />
+                  <path d="M2 8.5L6 4L10 6.5" stroke="currentColor" className="text-paper-tertiary" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
               </div>
-              <span className="dive-tag text-paper-secondary">CS2 Oracle</span>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-paper-secondary">
+                CS2 Oracle
+              </span>
             </div>
             <div className="flex gap-8">
-              <Link href="/market" className="dive-tag text-paper-tertiary hover:text-paper transition-colors duration-200">Market</Link>
-              <Link href="/portfolio" className="dive-tag text-paper-tertiary hover:text-paper transition-colors duration-200">Portfolio</Link>
-              <Link href="/accuracy" className="dive-tag text-paper-tertiary hover:text-paper transition-colors duration-200">Accuracy</Link>
+              <Link href="/market" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-paper-tertiary hover:text-paper transition-colors duration-200">Market</Link>
+              <Link href="/portfolio" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-paper-tertiary hover:text-paper transition-colors duration-200">Portfolio</Link>
+              <Link href="/accuracy" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-paper-tertiary hover:text-paper transition-colors duration-200">Accuracy</Link>
             </div>
           </div>
           <div className="mt-8 pt-6 border-t border-divider">
-            <p className="dive-tag text-paper-muted">
+            <p className="text-[11px] text-paper-muted">
               &copy; {new Date().getFullYear()} CS2 Oracle
             </p>
           </div>
