@@ -73,13 +73,14 @@ jobs:
       # (multi-day stall), while per-run failures are already alarmed by each
       # workflow's own failure issue. Detection latency is at most one day.
       #
-      # The cutoff is "25 hours ago", not "yesterday". Scheduled runs are delayed
-      # by hours (the noon cron started at 00:28 UTC on 2026-12-01), and a run
-      # that crosses midnight made `yesterday` jump a day, expecting a forecast
-      # the nightly chain (itself delayed) had not produced yet. 25h before any
-      # start between 00:00 and 23:59 UTC resolves to the same day the on-time
-      # noon run expects, or the one before it, never a forecast still pending.
+      # The cutoff is "33 hours ago", not "yesterday". Scheduled starts drift by
+      # hours: the noon cron started at 00:28 UTC on 2026-12-01, and the nightly
+      # chain (cron 23:00) really starts ~04:00-05:00 UTC, landing the forecast
+      # ~05:00. `yesterday` jumped a day when a run crossed midnight and expected
+      # a forecast still pending. 33h before a start resolves to D-2 until 09:00
+      # UTC and D-1 after, so the on-time noon run still expects D-1 while a
+      # run before the delayed chain finishes does not false-fail.
       - name: Verify a forecast landed within the last day
         working-directory: ./backend
-        run: python scripts/check_forecast_freshness.py --expected-date "$(date -u -d '25 hours ago' +%F)"
+        run: python scripts/check_forecast_freshness.py --expected-date "$(date -u -d '33 hours ago' +%F)"
 
