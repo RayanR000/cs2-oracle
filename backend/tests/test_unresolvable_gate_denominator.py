@@ -25,6 +25,7 @@ from datetime import date
 import pytest
 from backtest.resolution_gate import (
     MAX_UNRESOLVABLE_PCT,
+    MIN_FRESH_ATTEMPTS,
     MIN_FRESH_FAILURES,
     classify_chronic,
     evaluate_gate,
@@ -95,19 +96,25 @@ class TestDilutionIsStillCaught:
         """20 of 20 fresh failures is 100% and must fail. Count is not the test."""
         r = evaluate_gate(
             n_mature=75195,
-            n_attempted=20,
-            n_unresolvable_fresh=20,
+            n_attempted=MIN_FRESH_ATTEMPTS,
+            n_unresolvable_fresh=MIN_FRESH_ATTEMPTS,
         )
         assert not r.ok
 
     def test_a_single_full_breakage_at_the_floor_fails(self):
-        """MIN_FRESH_FAILURES all failing is a breakage, not noise."""
+        """MIN_FRESH_ATTEMPTS all failing is a breakage, not noise."""
         r = evaluate_gate(
             n_mature=75195,
-            n_attempted=MIN_FRESH_FAILURES,
-            n_unresolvable_fresh=MIN_FRESH_FAILURES,
+            n_attempted=MIN_FRESH_ATTEMPTS,
+            n_unresolvable_fresh=MIN_FRESH_ATTEMPTS,
         )
         assert not r.ok
+
+    def test_a_drained_queue_of_persistent_edge_failures_passes(self):
+        """2026-12-02 05:08: the same 36 edge failures, 0.16% of the 12-01
+        run's 22,549 attempts, were 36 of 36 once that run had frozen the rest."""
+        r = evaluate_gate(n_mature=2181084, n_attempted=36, n_unresolvable_fresh=36)
+        assert r.ok and r.warn
 
     def test_mass_shrinkage_fails_on_coverage(self):
         """The 2026-08-01 shape: 30,859 of 80,737 mature and unresolvable."""
