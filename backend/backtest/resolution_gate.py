@@ -217,11 +217,7 @@ def evaluate_gate(
         )
 
     fresh_over_cap = fresh_rate_pct is not None and fresh_rate_pct > max_pct
-    if (
-        fresh_over_cap
-        and n_unresolvable_fresh >= MIN_FRESH_FAILURES
-        and n_attempted_fresh >= MIN_FRESH_ATTEMPTS
-    ):
+    if fresh_over_cap and n_unresolvable_fresh >= MIN_FRESH_FAILURES and n_attempted_fresh >= MIN_FRESH_ATTEMPTS:
         return GateResult(
             ok=False,
             reason=(

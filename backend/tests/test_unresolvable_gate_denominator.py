@@ -26,7 +26,6 @@ import pytest
 from backtest.resolution_gate import (
     MAX_UNRESOLVABLE_PCT,
     MIN_FRESH_ATTEMPTS,
-    MIN_FRESH_FAILURES,
     classify_chronic,
     evaluate_gate,
 )
