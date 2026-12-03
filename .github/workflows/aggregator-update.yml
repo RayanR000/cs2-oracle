@@ -11,6 +11,13 @@ on:
     # identical prices). 23:00 leaves buffer for upstream drift and Actions
     # cron delay, keeps timestamps on the same calendar day as the prices,
     # and leaves time for the forecast chain (runs ~01:00 UTC).
+    #
+    # Since 2026-12-03 this cron is only the BACKUP. A Railway cron service
+    # (project cs2-oracle-trigger, service aggregator-trigger) calls
+    # workflow_dispatch at 23:17 UTC, which starts within seconds; GitHub's
+    # own cron still ran 4-19h late at :17 during the 12-02 Actions incident.
+    # The `guard` job cancels this cron's run when that dispatch already
+    # happened, so a late cron never runs the night twice.
     - cron: '17 23 * * *'
   workflow_dispatch: # Allow manual trigger
     inputs:
@@ -40,7 +47,39 @@ permissions:
   contents: read # archive now lives in the cs2-oracle-data repo (pushed via CS2_DATA_REPO_TOKEN)
 
 jobs:
+  # Scheduled runs only: if a workflow_dispatch run (the Railway trigger, or a
+  # manual one) already started since the most recent 23:00 UTC, this night is
+  # covered, so cancel this run. Cancel, not skip: a run whose jobs are all
+  # skipped concludes `success`, which would chain Price Forecast a second
+  # time; `cancelled` does not (price-forecast.yml requires success).
+  # Separate job with no concurrency group, so it can never cancel an
+  # in-progress collect-data through cancel-in-progress.
+  guard:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel if tonight's dispatch already ran
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%H)" -ge 23 ]; then since="$(date -u +%F)T23:00:00Z"
+          else since="$(date -u -d yesterday +%F)T23:00:00Z"; fi
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/aggregator-update.yml/runs?event=workflow_dispatch&created=>=$since" --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "failure")] | length') || n=0  # on an API error, run
+          echo "Dispatch runs since $since (not cancelled/failed): $n"
+          if [ "$n" -gt 0 ]; then
+            gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+            sleep 60  # let the cancel land before collect-data could start
+          fi
+
   collect-data:
+    needs: guard
+    # !cancelled(), not always(): guard is skipped on dispatch runs and a
+    # skipped need would otherwise skip this job, but always() would also run
+    # it after the guard cancelled the run.
+    if: ${{ !cancelled() && (needs.guard.result == 'success' || needs.guard.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
