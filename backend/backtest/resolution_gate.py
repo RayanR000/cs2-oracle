@@ -127,6 +127,18 @@ MAX_UNRESOLVABLE_PCT = 10.0
 # resolver below it is caught by the next nightly run's full fresh cohort.
 MIN_FRESH_FAILURES = 10
 
+# ...and only once the run attempted at least this many informative forecasts.
+# The fresh rate's denominator is the queue THIS run had left, so a second run
+# on an archive that has not advanced shrinks it to the handful of edge-of-
+# archive forecasts that fail every time. Run 46814944470 (2026-12-02 05:08,
+# the 08:00 cron fallback firing before the delayed nightly chain) found
+# 22,513 of 22,549 attempts already frozen by the 12-01 run; the same 36
+# persistent edge failures that were 0.16% of 22,549 there read "36 of 36
+# (100%)" here and killed the run. A rate over a few hundred attempts says
+# nothing about the resolver; a broken one fails the next run that has a full
+# fresh cohort (tens of thousands of attempts).
+MIN_FRESH_ATTEMPTS = 500
+
 
 @dataclass(frozen=True)
 class GateResult:
@@ -205,7 +217,7 @@ def evaluate_gate(
         )
 
     fresh_over_cap = fresh_rate_pct is not None and fresh_rate_pct > max_pct
-    if fresh_over_cap and n_unresolvable_fresh >= MIN_FRESH_FAILURES:
+    if fresh_over_cap and n_unresolvable_fresh >= MIN_FRESH_FAILURES and n_attempted_fresh >= MIN_FRESH_ATTEMPTS:
         return GateResult(
             ok=False,
             reason=(
@@ -227,8 +239,9 @@ def evaluate_gate(
     floor_note = (
         f" Fresh resolution rate {n_unresolvable_fresh:,} of "
         f"{n_attempted_fresh:,} ({fresh_rate_pct:.1f}%) is over the {max_pct}% "
-        f"cap, but fewer than {MIN_FRESH_FAILURES} fresh forecasts failed, too "
-        f"few to call a resolver regression."
+        f"cap, but fewer than {MIN_FRESH_FAILURES} fresh forecasts failed or fewer "
+        f"than {MIN_FRESH_ATTEMPTS} were attempted, too few to call a resolver "
+        f"regression."
         if fresh_over_cap
         else ""
     )
