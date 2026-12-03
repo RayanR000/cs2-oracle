@@ -2,13 +2,16 @@ name: Aggregator Market Update
 
 on:
   schedule:
-    # Once daily at 23:00 UTC (7:00 PM EDT). CSGOTrader regenerates its price
+    # Once daily at 23:17 UTC (7:17 PM EDT). Not :00: GitHub queues scheduled
+    # runs at the top of the hour behind everyone else's, and this one started
+    # 3-7h late for a month (04:04 11-30, 11:39 12-01, 18:05 12-02). An odd
+    # minute is GitHub's own advice for avoiding the delay. CSGOTrader regenerates its price
     # dumps once a day around ~21:40 UTC (verified via Last-Modified headers
     # and 5 weeks of collected data — extra same-day runs always returned
     # identical prices). 23:00 leaves buffer for upstream drift and Actions
     # cron delay, keeps timestamps on the same calendar day as the prices,
     # and leaves time for the forecast chain (runs ~01:00 UTC).
-    - cron: '0 23 * * *'
+    - cron: '17 23 * * *'
   workflow_dispatch: # Allow manual trigger
     inputs:
       compact_archive:
