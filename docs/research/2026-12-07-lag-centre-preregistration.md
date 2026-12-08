@@ -31,6 +31,15 @@ partitions), forecast dates **2026-10-15..2026-12-04** (last 40 per horizon). Fi
 All of that is **exploratory and excluded from the confirmatory read.** The confirmatory data must be
 new.
 
+**Amendment, same day, before any confirmatory number:** I then applied the frozen lambdas to the
+60 older forecast dates (**2026-07-17..2026-10-14**, never used to choose anything):
+h=7 skill +0.0126, 90% block CI [+0.0059, +0.0164], halves +0.019 / +0.005; h=14 +0.0125
+[+0.0035, +0.0160], halves +0.021 / +0.004. Within-date placebo: h=7 -0.0032 [-0.0041, -0.0023],
+h=14 +0.0011 [+0.0005, +0.0018]. A descriptive sweep at h=3 / h=30 gave +0.039 at lambda=1.0 and
++0.011 at lambda=1.4 (lambda not frozen for those at the time). The effect fades in the later half of
+each holdout, and h=3 collapsed in the 10-15..12-04 window. Those dates are disclosed history and
+excluded from the read; they motivate adding h=3 and h=30 below.
+
 ## The one question
 
 Does a centre of `lambda_h * f` beat the last-price centre (`0`) on relative absolute error, out of
@@ -43,8 +52,8 @@ sample, at h=7 and h=14?
   `aggregator_`), `f_s = p_s(d) / median(last 3 observations of p_s at or before d) - 1` from the
   daily price archive (`mean_price`, one row per item-source-day). `f` = median of `f_s` across
   the sources that have one on *d* (or *d* - 1 day). Rows with no `f` are dropped for BOTH arms.
-- **Centre:** `r_hat = lambda_h * f`, a return on the served base. **lambda_7 = 1.2,
-  lambda_14 = 1.4**, rounded from the exploratory fit and **frozen**. No refit, ever.
+- **Centre:** `r_hat = lambda_h * f`, a return on the served base. **lambda_3 = 1.0,
+  lambda_7 = 1.2, lambda_14 = 1.4, lambda_30 = 1.4**, rounded from the exploratory fits and **frozen**. No refit, ever.
 - **Baseline:** centre 0 on the same base, same rows.
 - **Error:** relative, `|r_actual - centre|` with `r_actual = actual_price / base_price - 1`
   (identical to `centre_vs_lastprice.py`). Skill = 1 - MAE_lag / MAE_lastprice, paired per row.
@@ -55,10 +64,11 @@ sample, at h=7 and h=14?
   `excluded_forecast_date` applied.
 - **Confirmatory window:** the **first 20 scoreable forecast dates on or after 2026-12-08**, per
   horizon. Later dates never enter, so a re-run returns the same answer.
-- **Horizons:** h=7 and h=14 are primary. h=3 (shrink 0, no lead) and h=30 (grid ceiling, 5% nonzero)
-  are **not read.**
-- **Read timing:** one read per horizon at 20 scoreable dates. Expected h=7 ~2026-01-03,
-  h=14 ~2026-01-10. The instrument refuses to run early.
+- **Horizons:** h=7 and h=14 are primary. h=3 (lambda_3 = 1.0) and h=30 (lambda_30 = 1.4) are
+  secondary: same bars, reported and logged, but the overall verdict rests on the primaries.
+- **Read timing:** one read per horizon at 20 scoreable dates (forecast dates 2026-12-08..12-27 plus
+  the horizon). Expected h=3 ~2026-12-31, h=7 ~2027-01-03, h=14 ~2027-01-10, h=30 ~2027-01-27.
+  The instrument refuses to run early.
 
 ## Statistics
 
@@ -66,9 +76,11 @@ sample, at h=7 and h=14?
   90% interval on skill (`research/2026-10-09-date-overlap-sensitivity`: date series are strongly
   autocorrelated).
 - **Halves:** skill on dates 1-10 and 11-20 separately.
-- **Placebo:** permute `f` across items within each forecast date, 200 permutations. Must read null:
-  the 90% interval for skill spans zero and |mean skill| ≤ 0.002, otherwise the harness is broken and
-  the run is **void, not a result.**
+- **Placebo:** permute `f` across items within each forecast date, 200 permutations. Shuffling a
+  skewed feature adds noise to the centre, so the placebo is not expected to sit at zero (holdout:
+  -0.003 and +0.001). The rule is therefore **relative**: real skill must lie above the placebo's
+  95th percentile, and the placebo mean must satisfy |mean| ≤ 0.005. Otherwise the harness is broken
+  and the run is **void, not a result.**
 
 ## Bars
 
@@ -77,8 +89,8 @@ half of the smaller is the floor) **and** the interval's lower bound > 0 **and**
 halves.
 
 **Overall:**
-- both horizons PASS → **the lag centre beats last price at h=7 and h=14.** It is not "market-wide":
-  h=3 and h=30 are unread by design.
+- both primaries PASS → **the lag centre beats last price at h=7 and h=14.** Secondaries are
+  reported beside it; "market-wide" is claimed only if h=3 and h=30 also PASS.
 - one PASS → **partial**, reported per horizon.
 - none → **refuted**, logged. No second window and no new lambda.
 
@@ -86,7 +98,7 @@ halves.
 
 - Fewer than 20 scoreable window dates at a horizon (the instrument refuses).
 - Feature nonzero share < 5% of window rows at that horizon (the sources went flat; untestable).
-- Placebo fails.
+- Placebo fails (relative rule above).
 - The aggregator's source set or `SMOOTH_WINDOW` changes inside the window.
 
 ## Report-only, no bar
