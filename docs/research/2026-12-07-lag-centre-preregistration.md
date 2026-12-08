@@ -78,9 +78,11 @@ sample, at h=7 and h=14?
 - **Halves:** skill on dates 1-10 and 11-20 separately.
 - **Placebo:** permute `f` across items within each forecast date, 200 permutations. Shuffling a
   skewed feature adds noise to the centre, so the placebo is not expected to sit at zero (holdout:
-  -0.003 and +0.001). The rule is therefore **relative**: real skill must lie above the placebo's
-  95th percentile, and the placebo mean must satisfy |mean| ≤ 0.005. Otherwise the harness is broken
-  and the run is **void, not a result.**
+  -0.003 and +0.001). The rule is therefore **relative**: the run is **void, not a result,** if the
+  placebo mean exceeds **+0.005** (a shuffled feature scoring positive means leakage; a negative placebo
+  is the expected noise cost and is not a fault). A PASS additionally requires real skill
+  above the placebo's 95th percentile. A true null reads real ~ placebo and is therefore REFUTED,
+  never voided.
 
 ## Bars
 
@@ -98,7 +100,7 @@ halves.
 
 - Fewer than 20 scoreable window dates at a horizon (the instrument refuses).
 - Feature nonzero share < 5% of window rows at that horizon (the sources went flat; untestable).
-- Placebo fails (relative rule above).
+- Placebo mean above +0.005 (leakage).
 - The aggregator's source set or `SMOOTH_WINDOW` changes inside the window.
 
 ## Report-only, no bar
@@ -117,4 +119,10 @@ market-wide" stays closed after two more centre tests (Chronos, lag).
 
 - Instrument script `backend/scripts/lag_centre_read.py`, same refuse-early guard and one-run
   protocol as `tier_coverage_read.py`. Not written; it comes after approval of this document.
+- Data reads go through `db/archive.py::prices_relation` plus `archive_universe_sql_filter()` (the
+  archive-reads and item-universe rules). The exploratory replays used an explicit source list on a
+  raw glob; re-running the holdout through the filter reproduced them (h=7 +0.0126, h=14 +0.0125).
+  Production voting excludes `steam_spot` (a second Steam ballot); the 8-source feature above keeps it
+  because lambda was fitted with it. Without it the holdout is a little better (h=7 +0.0154,
+  h=14 +0.0143), so the frozen choice is the conservative one.
 - Date alignment tolerance of 1 day for `f` is my call; a feature older than that is dropped.
