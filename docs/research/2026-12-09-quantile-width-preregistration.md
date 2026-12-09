@@ -91,3 +91,5 @@ Added before any window row was scored by either arm. The LightGBM arm, its arti
 - **Overall** as before: both primary horizons must reach challenger PASS. h=14 is reported, never promoted.
 
 **Two arms, one window.** Both arms are read once per horizon, in the same run. Neither verdict can change the other's, and neither licenses a third arm on this window.
+
+**Freeze.** `docs/research/artifacts/quantile-width-nn-2026-12-09/` (config + `net.pt`, 20 KB). File SHA256 `cc18422646bb9f1d0deb6b4571a397f3f09e5bd6b3575591d17c65237c251a2e`; weights SHA256 `788ca62aed161c1a259a1da0df6900c43efe27858bdafd3217bff18c3abf3ef7` (the value to check: it is independent of torch's file format). Same 182,327 fit and 24,354 calibration rows; k = 0.947 / 0.911 / 0.815 at h = 3 / 7 / 14. Two trial freezes gave identical weights.
