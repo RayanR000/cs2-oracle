@@ -168,6 +168,7 @@ def test_overall_combines_primary_horizons():
 
 @pytest.fixture
 def _fast_nn(monkeypatch):
+    pytest.importorskip("torch")  # optional extra; CI installs only `dev`
     from scripts import quantile_width_nn as qn
 
     monkeypatch.setattr(qn, "NN_PARAMS", {**qn.NN_PARAMS, "epochs": 3})
