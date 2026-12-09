@@ -30,7 +30,7 @@ Out of sample, does a frozen quantile-GBM width correction (centre = last price)
 
 ## Frozen before the first read
 
-All of this is fixed by a single commit that adds `backend/scripts/quantile_width_read.py --freeze` output (model files + SHA256 + config) to the data repo. Nothing below changes after that commit.
+All of this is fixed by the freeze commit `cbd2604`, which adds the `backend/scripts/quantile_width_read.py --freeze` output (model files + config) under `docs/research/artifacts/quantile-width-2026-12-09/` in this repo. SHA256 `154952e867f154fd0fae41148cb4566c0fa02a7803f8c6a934ef731809cdb786`; 182,327 fit rows, 24,354 calibration rows; k = 1.063 / 1.019 / 1.189 at h = 3 / 7 / 14. A trial freeze before the commit gave the identical hash, so the fit is deterministic. Nothing below changes after that commit.
 
 - **Fit rows:** served cohort ≥$1, `excluded_forecast_date` applied, forecast dates 2026-07-17..2026-10-31, `resolved_at` ≤ 2026-11-01.
 - **Calibration rows:** forecast dates 2026-11-01..2026-11-18 with `resolved_at` ≤ 2026-11-19. Per-horizon scale `k_h` = the 0.80 quantile of `|z − mid| / half` on these rows, applied to the model's [q10, q90] half-width.
