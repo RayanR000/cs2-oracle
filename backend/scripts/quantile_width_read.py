@@ -75,7 +75,7 @@ LGB_PARAMS = dict(
 
 @dataclass(frozen=True)
 class Config:
-    fit_start: date = date(2026, 7, 17)
+    fit_start: date = date(2026, 8, 20)  # amendment 3: climatology band only (live 2026-08-20)
     fit_end: date = date(2026, 10, 31)
     fit_resolved_by: date = date(2026, 11, 1)
     cal_start: date = date(2026, 11, 1)

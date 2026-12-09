@@ -93,3 +93,20 @@ Added before any window row was scored by either arm. The LightGBM arm, its arti
 **Two arms, one window.** Both arms are read once per horizon, in the same run. Neither verdict can change the other's, and neither licenses a third arm on this window.
 
 **Freeze.** `docs/research/artifacts/quantile-width-nn-2026-12-09/` (config + `net.pt`, 20 KB). File SHA256 `cc18422646bb9f1d0deb6b4571a397f3f09e5bd6b3575591d17c65237c251a2e`; weights SHA256 `788ca62aed161c1a259a1da0df6900c43efe27858bdafd3217bff18c3abf3ef7` (the value to check: it is independent of torch's file format). Same 182,327 fit and 24,354 calibration rows; k = 0.947 / 0.911 / 0.815 at h = 3 / 7 / 14. Two trial freezes gave identical weights.
+
+## Amendment 3, 2026-12-09: both arms refit on the climatology-band era only, before any confirmatory number
+
+**Why.** 28% of the fit rows (51,595 of 182,327; 19 of 74 dates) predate 2026-08-20, when the served width switched from the GBM sigma band to climatology. The target `z` divides by the served half-width, so those rows teach the model how wrong a band is that no longer exists: before 08-20 the median h=7 half-width was 0.127 at 0.74 coverage, after it 0.083 at 0.86. The per-horizon `k` corrects only the level. No window row had been scored by either arm when this was found.
+
+**Change.** `Config.fit_start` = **2026-08-20**. Everything else (calibration rows, features, hyperparameters, seeds, bars, window, two-arm rule) is unchanged. Trailing features (`t_az`, `t_miss`) are still computed over each item's full history, so for the first ~20 rows per item after 08-20 they partly reflect the old band. That is disclosed, not fixed.
+
+**Superseded artifacts.** `quantile-width-2026-12-09/` (`cbd2604`) and `quantile-width-nn-2026-12-09/` (`fe6f6dc`) each carry a `SUPERSEDED.md` and are never read. The bars above that name them now refer to the artifacts below.
+
+**Frozen artifacts (the ones read).**
+
+| Arm | Directory | SHA256 | k at h = 3 / 7 / 14 |
+|---|---|---|---|
+| LightGBM | `quantile-width-clean-2026-12-09/` | `e365bcd7a7c18a7e9a381292c2f00062a0149114c4a22be9eeb9b9a4fc825fd6` | 1.060 / 1.051 / 1.232 |
+| PyTorch | `quantile-width-nn-clean-2026-12-09/` | weights `74abbc0145f6be50d37aadffe5ebdb1e1f997aa6ac5eac17811e7f5a08d9a10a` (file `70dc424b…a4c08d`) | 1.003 / 1.016 / 0.879 |
+
+130,732 fit rows (forecast dates 08-20..10-31), 24,354 calibration rows. The PyTorch weights were reproduced exactly by a second freeze. **This is the last change before the read.** A further amendment after any window number is computed is not allowed.
