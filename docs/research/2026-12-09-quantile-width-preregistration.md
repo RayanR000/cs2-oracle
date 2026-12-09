@@ -74,3 +74,20 @@ This is a range forecaster. The design adds no directional claim and no centre m
 ## Instrument
 
 `backend/scripts/quantile_width_read.py` (+ `tests/test_quantile_width_read.py`), written and tested on synthetic panels (known tilt, known null, regime shift, placebo) **before the freeze commit.** `--freeze` writes the artifact and prints its hash; `--read --horizon H` refuses to run before 20 dates in the window, loads only the frozen artifact, and writes nothing.
+
+## Amendment 2, 2026-12-09: a PyTorch challenger arm, frozen before any confirmatory number
+
+Added before any window row was scored by either arm. The LightGBM arm, its artifact (`cbd2604`), its bars and its verdict are unchanged; the refactor that shares the fit/calibration panels was checked by re-freezing and reproducing the same SHA256.
+
+**What was seen first (disclosure).** On the exploratory split above (fit ≤ 09-24, calibrate 09-25..10-14, validate 10-15..11-18) an MLP trained with pinball loss gave, over three seeds, interval-score ratios vs served of 0.774-0.787 / 0.846-0.880 / 0.907-0.970 at h = 3 / 7 / 14 (LightGBM on the same split: 0.871 / 0.911 / 0.906), coverage 0.77-0.78 / 0.77-0.81 / 0.79-0.84, and h=7 tier gap −0.019..+0.026. The h=14 tier gap was +0.19..+0.31, worse than served. This is why the arm exists; none of it is confirmatory.
+
+**Arm (fixed now).** `backend/scripts/quantile_width_nn.py`. Same fit rows, calibration rows, target `z`, band construction, per-horizon scale `k_h` and multiplier baseline as the LightGBM arm. Inputs: standardised `logb`, `log(hw)`, `band_multiplier`, `anchor_wedge_pct`, trailing `|z|` and miss rate (NaN → 0 plus a missing flag), one-hot horizon and tier (5 folded into 4). MLP 64-32, ReLU, dropout 0.1, two heads with q90 = q10 + softplus(·), pinball loss at 0.10 and 0.90, AdamW lr 2e-3, weight decay 1e-4, 12 epochs, batch 2048, `z` clipped to ±8, seed 20261209, one thread, deterministic algorithms. One fit, no refit, no seed sweep.
+
+**Bars.** The arm is scored by the same instrument (`quantile_width_read.py --read --horizon H --artifact <lgbm> --nn-artifact <nn>`) against the same served band and multiplier, on the same window, with the same four bars. It additionally reports its interval-score ratio against the frozen LightGBM arm with the same block bootstrap.
+
+- **Challenger PASS (per primary horizon):** the four bars above pass **and** the ratio vs LightGBM is ≤ 1.00 with its 90% upper bound < 1.
+- **NO_GAIN_OVER_LGBM:** the four bars pass but the ratio vs LightGBM does not clear. The arm is recorded as not better than the simpler learner.
+- Otherwise the arm takes the base verdict (KILL / UNDERPOWERED / VOID) with the same meaning.
+- **Overall** as before: both primary horizons must reach challenger PASS. h=14 is reported, never promoted.
+
+**Two arms, one window.** Both arms are read once per horizon, in the same run. Neither verdict can change the other's, and neither licenses a third arm on this window.

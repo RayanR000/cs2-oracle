@@ -187,11 +187,8 @@ def _scaled(zl, zh, k):
     return mid - half, mid + half
 
 
-def freeze(df: pd.DataFrame, out_dir: Path, cfg: Config = DEFAULT_CONFIG) -> dict:
-    """Fit once, calibrate once, write the artifact. Refuses to overwrite one."""
-    out_dir = Path(out_dir)
-    if (out_dir / "config.json").exists():
-        raise FileExistsError(f"{out_dir} already holds a frozen artifact; the freeze is one-time")
+def freeze_panels(df: pd.DataFrame, cfg: Config = DEFAULT_CONFIG) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The fit and calibration rows every arm uses. Raises on an empty panel or a missing horizon."""
     fd = df["forecast_date"]
     train = df[
         (fd >= cfg.fit_start)
@@ -207,19 +204,38 @@ def freeze(df: pd.DataFrame, out_dir: Path, cfg: Config = DEFAULT_CONFIG) -> dic
     ]
     if train.empty or cal.empty:
         raise ValueError(f"empty freeze panel: {len(train)} fit rows, {len(cal)} calibration rows")
-    models = _fit_quantiles(train)
-    k, mult, pooled = {}, {}, {}
+    for h in MODEL_HORIZONS:
+        if (cal["h"] == h).sum() == 0:
+            raise ValueError(f"no calibration rows at h={h}")
+    return train, cal
+
+
+def multiplier_baseline(cal: pd.DataFrame) -> tuple[dict, dict]:
+    """Per-(h, tier) and per-h pooled 0.80 quantile of |z|: baseline (b) of the prereg."""
+    mult, pooled = {}, {}
     for h in MODEL_HORIZONS:
         ch = cal[cal["h"] == h]
-        if ch.empty:
-            raise ValueError(f"no calibration rows at h={h}")
-        zl, zh = _raw_band(models, ch)
-        mid, half = (zl + zh) / 2, np.maximum((zh - zl) / 2, 1e-3)
-        k[h] = float(np.quantile(np.abs(ch["z"].to_numpy() - mid) / half, TARGET))
         pooled[h] = float(np.quantile(ch["z"].abs(), TARGET))
         for t in TIERS:
             ct = ch[ch["tier"] == t]
             mult[f"{h}:{t}"] = float(np.quantile(ct["z"].abs(), TARGET)) if len(ct) else pooled[h]
+    return mult, pooled
+
+
+def freeze(df: pd.DataFrame, out_dir: Path, cfg: Config = DEFAULT_CONFIG) -> dict:
+    """Fit once, calibrate once, write the artifact. Refuses to overwrite one."""
+    out_dir = Path(out_dir)
+    if (out_dir / "config.json").exists():
+        raise FileExistsError(f"{out_dir} already holds a frozen artifact; the freeze is one-time")
+    train, cal = freeze_panels(df, cfg)
+    models = _fit_quantiles(train)
+    k = {}
+    for h in MODEL_HORIZONS:
+        ch = cal[cal["h"] == h]
+        zl, zh = _raw_band(models, ch)
+        mid, half = (zl + zh) / 2, np.maximum((zh - zl) / 2, 1e-3)
+        k[h] = float(np.quantile(np.abs(ch["z"].to_numpy() - mid) / half, TARGET))
+    mult, pooled = multiplier_baseline(cal)
     out_dir.mkdir(parents=True, exist_ok=True)
     for q, m in models.items():
         m.booster_.save_model(str(out_dir / f"q{int(q * 100):02d}.txt"))
@@ -304,14 +320,14 @@ def _stats(arr: np.ndarray, names: list[str]) -> dict[str, float]:
         "ratio_served": s["m_is"] / s["s_is"],
         "ratio_mult": s["m_is"] / s["x_is"],
         "gap": gap,
-    }
+    } | ({"ratio_rival": s["m_is"] / s["r_is"]} if "r_is" in s else {})
 
 
 def block_bootstrap(agg: np.ndarray, names: list[str], block: int, n_boot: int, rng) -> dict[str, np.ndarray]:
     n = agg.shape[0]
     block = max(1, min(block, n))
     n_blocks = int(np.ceil(n / block))
-    out = {k: np.empty(n_boot) for k in ("coverage", "ratio_served", "ratio_mult", "gap")}
+    out = {k: np.empty(n_boot) for k in _stats(agg, names)}
     for b in range(n_boot):
         starts = rng.integers(0, n - block + 1, size=n_blocks)
         idx = np.concatenate([np.arange(s, s + block) for s in starts])[:n]
@@ -365,6 +381,15 @@ def verdict(res: dict) -> str:
     return "PASS" if ok else "UNDERPOWERED"
 
 
+def rival_verdict(res: dict) -> str:
+    """Challenger bar (amendment 2): the base verdict must PASS and the challenger must also beat the
+    frozen LightGBM arm, ratio <= 1 with the 90% upper bound < 1."""
+    if res["verdict"] != "PASS":
+        return res["verdict"]
+    _lo, hi = res["ci"]["ratio_rival"]
+    return "PASS" if res["ratio_rival"] <= 1.0 and hi < 1.0 else "NO_GAIN_OVER_LGBM"
+
+
 def overall(verdicts: dict[int, str]) -> str:
     v = [verdicts.get(h, "MISSING") for h in PRIMARY_HORIZONS]
     if "VOID" in v:
@@ -381,8 +406,16 @@ def overall(verdicts: dict[int, str]) -> str:
 # --- driver ------------------------------------------------------------------------------------
 
 
-def read_horizon(df: pd.DataFrame, art: Artifact, h: int, cfg: Config = DEFAULT_CONFIG, seed: int = SEED) -> dict:
-    """Score one horizon. `refused` is set when the window is short (nothing else is computed)."""
+def read_horizon(
+    df: pd.DataFrame,
+    art: Artifact,
+    h: int,
+    cfg: Config = DEFAULT_CONFIG,
+    seed: int = SEED,
+    rival: Artifact | None = None,
+) -> dict:
+    """Score one horizon. `refused` is set when the window is short (nothing else is computed).
+    With *rival* (the frozen LightGBM arm), the challenger's score ratio against it is added."""
     w, n_dates = window_rows(df, h, cfg)
     if n_dates < cfg.window_dates:
         return {"horizon": h, "refused": True, "dates": n_dates, "need": cfg.window_dates}
@@ -399,6 +432,9 @@ def read_horizon(df: pd.DataFrame, art: Artifact, h: int, cfg: Config = DEFAULT_
         "s_hit": w["served_hit"].to_numpy(),
         "x_hit": ((w["a"] >= xlo) & (w["a"] <= xhi)).to_numpy(float),
     }
+    if rival is not None:
+        rlo, rhi = rival.model_interval(w, h)
+        cols["r_is"] = _score(w, rlo, rhi)
     pd_ = _per_date(w, cols)
     names = list(pd_.columns)
     agg = pd_.to_numpy()
@@ -416,6 +452,8 @@ def read_horizon(df: pd.DataFrame, art: Artifact, h: int, cfg: Config = DEFAULT_
         t: 100 * cols["m_hit"][(w["tier"] == t).to_numpy()].mean() for t in TIERS if (w["tier"] == t).any()
     }
     res["verdict"] = verdict(res) if h in PRIMARY_HORIZONS else "REPORT_ONLY"
+    if rival is not None:
+        res["verdict_vs_rival"] = rival_verdict(res) if h in PRIMARY_HORIZONS else "REPORT_ONLY"
     return res
 
 
@@ -437,6 +475,15 @@ def render(res: dict) -> str:
             f"placebo (shuffled-offset score / multiplier score) = {res['placebo_ratio']:.3f} (must exceed 1)",
             f"verdict: {res['verdict']}",
         ]
+        + (
+            [
+                f"score ratio vs LightGBM arm {res['ratio_rival']:.3f}  {pct}% CI "
+                f"[{res['ci']['ratio_rival'][0]:.3f}, {res['ci']['ratio_rival'][1]:.3f}]",
+                f"challenger verdict: {res['verdict_vs_rival']}",
+            ]
+            if "ratio_rival" in res
+            else []
+        )
     )
 
 
@@ -447,6 +494,7 @@ def main(argv=None) -> int:
     mode.add_argument("--read", action="store_true")
     ap.add_argument("--horizon", type=int, choices=PRIMARY_HORIZONS + REPORTED_HORIZONS)
     ap.add_argument("--artifact", metavar="DIR")
+    ap.add_argument("--nn-artifact", metavar="DIR", help="score the PyTorch challenger; --artifact is then its rival")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     from db import ops_store
@@ -460,7 +508,12 @@ def main(argv=None) -> int:
         return 0
     if args.horizon is None or not args.artifact:
         ap.error("--read needs --horizon and --artifact")
-    res = read_horizon(df, Artifact(Path(args.artifact)), args.horizon)
+    if args.nn_artifact:
+        from scripts.quantile_width_nn import NNArtifact
+
+        res = read_horizon(df, NNArtifact(Path(args.nn_artifact)), args.horizon, rival=Artifact(Path(args.artifact)))
+    else:
+        res = read_horizon(df, Artifact(Path(args.artifact)), args.horizon)
     print(render(res))
     return 2 if res["refused"] else 0
 

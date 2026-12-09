@@ -161,3 +161,53 @@ def test_overall_combines_primary_horizons():
     assert qw.overall({3: "PASS", 7: "UNDERPOWERED"}) == "UNDERPOWERED"
     assert qw.overall({3: "VOID", 7: "PASS"}) == "VOID"
     assert qw.overall({3: "PASS"}) == "INCOMPLETE"
+
+
+# --- PyTorch challenger arm (amendment 2) ------------------------------------------------------
+
+
+@pytest.fixture
+def _fast_nn(monkeypatch):
+    from scripts import quantile_width_nn as qn
+
+    monkeypatch.setattr(qn, "NN_PARAMS", {**qn.NN_PARAMS, "epochs": 3})
+    return qn
+
+
+def test_nn_freeze_is_deterministic_and_one_time(tmp_path, _fast_nn):
+    qn = _fast_nn
+    df = qw.prepare(_raw(_calibrated, n_dates=100))
+    a = qn.freeze_nn(df, tmp_path / "a", CFG)
+    b = qn.freeze_nn(df, tmp_path / "b", CFG)
+    assert a["weights_sha256"] == b["weights_sha256"] and a["k"] == b["k"]
+    with pytest.raises(FileExistsError):
+        qn.freeze_nn(df, tmp_path / "a", CFG)
+
+
+def test_nn_challenger_scores_against_the_lightgbm_rival(tmp_path, _fast_nn):
+    qn = _fast_nn
+    df = qw.prepare(_raw(_tilted, n_dates=140))
+    qw.freeze(df, tmp_path / "lgb", CFG)
+    qn.freeze_nn(df, tmp_path / "nn", CFG)
+    res = qw.read_horizon(df, qn.NNArtifact(tmp_path / "nn"), 3, CFG, rival=qw.Artifact(tmp_path / "lgb"))
+    assert not res["refused"]
+    assert np.isfinite(res["ratio_rival"]) and "ratio_rival" in res["ci"]
+    assert res["verdict_vs_rival"] in ("PASS", "NO_GAIN_OVER_LGBM", "KILL", "UNDERPOWERED", "VOID")
+    assert "challenger verdict" in qw.render(res)
+
+
+def test_nn_against_itself_shows_no_gain(tmp_path, _fast_nn):
+    qn = _fast_nn
+    df = qw.prepare(_raw(_tilted, n_dates=140))
+    qn.freeze_nn(df, tmp_path / "nn", CFG)
+    art = qn.NNArtifact(tmp_path / "nn")
+    res = qw.read_horizon(df, art, 3, CFG, rival=art)
+    assert res["ratio_rival"] == pytest.approx(1.0)
+    assert res["verdict_vs_rival"] != "PASS"
+
+
+def test_rival_verdict_passes_only_on_a_clear_win():
+    base = {"verdict": "PASS", "ratio_rival": 0.95, "ci": {"ratio_rival": (0.90, 0.99)}}
+    assert qw.rival_verdict(base) == "PASS"
+    assert qw.rival_verdict({**base, "ci": {"ratio_rival": (0.90, 1.01)}}) == "NO_GAIN_OVER_LGBM"
+    assert qw.rival_verdict({**base, "verdict": "KILL"}) == "KILL"
