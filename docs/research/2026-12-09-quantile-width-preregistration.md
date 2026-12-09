@@ -15,6 +15,13 @@ On 2026-12-09 I ran two exploratory replays (`scratchpad/qwidth.py`, `qwidth2.py
 
 All of that is **exploratory and excluded from the confirmatory read.** No forecast date ≥ 2026-11-19 has been looked at with this model, and the tier-coverage read has not been run.
 
+## Amendment, 2026-12-09, same day, before the freeze and before any confirmatory number
+
+- **Basis.** Every band is scored in **dollars against `actual_price`**, with the served band as published (`predicted_price_low/high`, not rebased by `base_price / current_price`). The model and the multiplier are anchored on `base_price`. So the served comparator is the *published* band and its coverage is the dollar-basis figure, not the calibrated `in_interval` one (`backtest-scoring` rule). The anchor wedge is a feature (`anchor_wedge_pct`).
+- **Not a new sigma denominator.** `AGENTS.md` retires sigma-shaped band-width scales. This model does not define a width: it multiplies the already-served half-width by a learned factor, with the climatology-scaled `hw` as an input. If this fails, that does not reopen the sigma family.
+- **Missing features are allowed.** `band_multiplier` is null on about a third of historical rows and `anchor_wedge_pct` on about 10%; LightGBM takes NaN as-is, and nothing is imputed.
+- **Instrument checked on real data, no read.** `prepare()` over the partitions yields 355,692 rows (forecast dates 2026-07-17..12-05). Window dates available today: h=3 17, h=7 13, h=14 6. No window metric was computed.
+
 ## The one question
 
 Out of sample, does a frozen quantile-GBM width correction (centre = last price) deliver ~80% coverage at a lower interval score than **both** (a) the served band and (b) a per-tier multiplier fit on the same pre-window data?
