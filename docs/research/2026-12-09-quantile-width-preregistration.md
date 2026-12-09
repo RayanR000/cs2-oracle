@@ -1,0 +1,69 @@
+# Pre-registration: does a learned band-width correction beat the served band and a per-tier multiplier?
+
+**Date:** 2026-12-09, written and committed **before the model is frozen and before any confirmatory number is computed.**
+**Status:** PROPOSED. Authorizes one frozen fit and one read per primary horizon (below) and nothing else. No serving, band or model change.
+**Context:** the centre has no skill against last price (`2026-08-25-gbm-retirement-decision.md`; Chronos, shrinkage, ranking refuted). The project stays an ML project by pointing ML at the part that is measurably off: interval width. Coverage rises with price tier (see `2026-11-22-tier-conditional-coverage-preregistration.md`), and overall coverage is above target at h=14 and h=30.
+
+## What was seen before writing this (disclosure)
+
+On 2026-12-09 I ran two exploratory replays (`scratchpad/qwidth.py`, `qwidth2.py`) on the served cohort (≥$1, `forecast_outcomes` partitions). Fit on forecast dates ≤ 2026-09-24, calibrated 09-25..10-14, validated 2026-10-15..2026-11-18. Findings:
+
+- A LightGBM quantile model (q10, q90) on the normalised return `z = (actual/base − 1) / half-width` cut the interval score (Winkler, α=0.2, normalised by base) by 13% / 9% / 9% at h=3 / 7 / 14.
+- Coverage was **~75%** against the 80% target at all three horizons. The calibration slice did not carry over: a regime shift.
+- Tier gap changed from −0.146 / −0.120 / −0.103 (served) to +0.023 / −0.074 / +0.096 at h=3 / 7 / 14. h=14 got worse, not flatter.
+- h=30 had no matured calibration rows and was not scored.
+
+All of that is **exploratory and excluded from the confirmatory read.** No forecast date ≥ 2026-11-19 has been looked at with this model, and the tier-coverage read has not been run.
+
+## The one question
+
+Out of sample, does a frozen quantile-GBM width correction (centre = last price) deliver ~80% coverage at a lower interval score than **both** (a) the served band and (b) a per-tier multiplier fit on the same pre-window data?
+
+(b) is the honest simple baseline. Without it, the model would take credit for what a one-parameter-per-tier rescale already gets.
+
+## Frozen before the first read
+
+All of this is fixed by a single commit that adds `backend/scripts/quantile_width_read.py --freeze` output (model files + SHA256 + config) to the data repo. Nothing below changes after that commit.
+
+- **Fit rows:** served cohort ≥$1, `excluded_forecast_date` applied, forecast dates 2026-07-17..2026-10-31, `resolved_at` ≤ 2026-11-01.
+- **Calibration rows:** forecast dates 2026-11-01..2026-11-18 with `resolved_at` ≤ 2026-11-19. Per-horizon scale `k_h` = the 0.80 quantile of `|z − mid| / half` on these rows, applied to the model's [q10, q90] half-width.
+- **Target:** `z = (actual/base − 1) / ((price_high − price_low)/(2·base))`. Band = `base·(1 + zlo·hw), base·(1 + zhi·hw)`, centre-free (last-price basis).
+- **Features:** horizon, log base price, `price_tier`, `hw`, `band_multiplier`, `anchor_wedge_pct`, and the item's trailing 20-row mean `|z|` and miss rate, each from outcomes resolved ≥ h days earlier.
+- **Model:** LightGBM quantile, α ∈ {0.10, 0.90}, 300 trees, lr 0.05, 15 leaves, `min_child_samples` 500, subsample 0.8, colsample 0.8, seed 20261209. One model pair pooled over horizons.
+- **Baseline (b):** per (horizon, tier ∈ {1,2,3}) multiplier on the served half-width, fit on the same calibration rows to hit 0.80. Tiers 4–5 use their horizon's pooled multiplier.
+- **Horizons:** h=3 and h=7 primary. h=14 secondary, reported. h=30 descriptive only (not scored).
+
+## Panel and statistics
+
+- **Window:** the **first 20 scoreable forecast dates on or after 2026-11-19**, per horizon. Later dates never enter, so a re-run returns the same answer.
+- **Read timing:** one read per horizon at ≥ 20 dates (`MIN_HEADLINE_DATES`). Expected: h=3 ~12-11, h=7 ~12-15, h=14 ~12-22. The instrument refuses to run earlier. This is the same window as the tier-coverage read; that read's bars are unaffected, because the model is frozen and the reads share no fitted state.
+- **Interval score:** Winkler α=0.2, divided by base price, mean over rows.
+- **Intervals:** moving-block bootstrap over forecast dates, block length = h, 2,000 resamples, 90% intervals.
+- **Reported:** marginal coverage; per-tier coverage (tiers 1–3); gap G = cov(tier 3) − cov(tier 1); interval-score ratios model/served and model/multiplier; mean relative width.
+- **Placebo:** shuffle the model's per-row z-offsets within forecast date, 200 permutations. The shuffled band must lose to the multiplier baseline or the run is **void.**
+
+## Bars
+
+**PASS (per primary horizon), all of:**
+1. marginal coverage within ±3pp of 0.80 (the bar is on calibration, not just score);
+2. interval-score ratio vs served ≤ 0.95 with the 90% upper bound < 1;
+3. interval-score ratio vs the per-tier multiplier ≤ 0.98 with the 90% upper bound < 1;
+4. |G| ≤ 5pp.
+
+**Overall PASS** requires both primary horizons to pass.
+
+**KILL (either):** at h=3 or h=7, coverage is outside ±3pp, **or** the ratio vs the multiplier has its 90% interval spanning 1. Then the learned width has no case over a per-tier rescale, and the multiplier (if the tier read passes) is the serving candidate.
+
+One passing and one failing is reported as UNDERPOWERED, not promoted. A failed bar does not license revising the bar, refitting, or retuning, and no second fit is run on the window.
+
+## What a PASS authorizes
+
+Only a second preregistration for an offline replay of the frozen model as the served width on a fresh window. Nothing here touches serving.
+
+## Standing constraints
+
+This is a range forecaster. The design adds no directional claim and no centre model: the centre is last price. The GBM that would serve the centre today is not changed by this.
+
+## Instrument
+
+`backend/scripts/quantile_width_read.py` (+ `tests/test_quantile_width_read.py`), written and tested on synthetic panels (known tilt, known null, regime shift, placebo) **before the freeze commit.** `--freeze` writes the artifact and prints its hash; `--read --horizon H` refuses to run before 20 dates in the window, loads only the frozen artifact, and writes nothing.
