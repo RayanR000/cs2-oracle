@@ -66,6 +66,8 @@ cutover month).
 `ItemForecaster._attach_sidecars` off `_SIDECARS` (`models/forecaster.py:4450`), after voting so
 none of them votes as a price.
 
+**Added 2026-12-11:** `steam-listings-YYYY-MM.parquet` (`item_slug, day, source='tastyrock_steam', steam_lowest_ask, steam_listings, feed_updated_at, collected_at`), written nightly by `collectors/steam_listings.py` from TastyRock's keyless prices endpoint: Steam active sell-listing counts and lowest ask, ~28k items/day, asks only, forward-only, no history. An item with no active listings is absent, not zero. Nothing reads it yet.
+
 ### `ops/` mirrors
 
 | Table | Rows | Size | Date range | Mirror mtime |
