@@ -29,12 +29,17 @@ def _evaluate(last, gbm, **overrides):
         rows_last=last,
         rows_gbm=gbm,
         candidate_versions={"v1"},
-        candidate_fingerprints={"a" * 64},
+        candidate_fingerprints=None,
+        artifact_versions={"art1"},
         expected_batches=20,
         observed_batches=20,
         resolution_ok=True,
     )
     params.update(overrides)
+    if params["candidate_fingerprints"] is None:
+        # One fingerprint per nightly batch, distinct across nights, as production writes them.
+        dates = sorted({str(r["forecast_date"]) for r in last})
+        params["candidate_fingerprints"] = {(d, f"{i:064d}") for i, d in enumerate(dates)}
     return evaluate_centre_promotion(**params)
 
 
@@ -91,9 +96,24 @@ def test_low_completeness_fails_eligibility():
     assert result.verdict == "DATA_INTEGRITY_FAILURE"
 
 
-def test_mixed_fingerprints_fail_eligibility():
+def test_two_fingerprints_in_one_batch_fail_eligibility():
     last, gbm = _passing()
-    result = _evaluate(last, gbm, candidate_fingerprints={"a" * 64, "b" * 64})
+    fps = {(str(d), f"{i:064d}") for i, d in enumerate(_dates(20))} | {(str(BASE), "b" * 64)}
+    result = _evaluate(last, gbm, candidate_fingerprints=fps)
+    assert result.verdict == "DATA_INTEGRITY_FAILURE"
+    assert any("within 1 date" in r for r in result.reasons)
+
+
+def test_one_fingerprint_per_night_is_eligible():
+    """Regression: the fingerprint hashes each run's feature_cutoff_at, so it differs every night.
+    The old across-window check failed every real panel (80 distinct over 80 dates, 2026-12-09)."""
+    last, gbm = _passing()
+    assert _evaluate(last, gbm).verdict == "PASS_FOR_MANUAL_PROMOTION"
+
+
+def test_mixed_artifacts_fail_eligibility():
+    last, gbm = _passing()
+    result = _evaluate(last, gbm, artifact_versions={"art1", "art2"})
     assert result.verdict == "DATA_INTEGRITY_FAILURE"
 
 
