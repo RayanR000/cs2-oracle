@@ -219,7 +219,11 @@ jobs:
       # the pipeline's ONLY real trade-volume feed (no aggregator feed carries a
       # volume field, probed 2026-08-08). Skinport answers 403 to Cloudflare-owned
       # egress (AS13335), so this can pass from CI and fail from a laptop on WARP.
-      - name: Collect supply depth + sales volume (parallel)
+      # Steam listings is a third, one-call collector (a third-party keyless feed, ~1s). It is
+      # forward-only supply data for the market the forecasts are about; nothing reads it yet
+      # (docs/changelog/2026-12-11-steam-listings-snapshot.md). Same `continue-on-error` reasoning:
+      # a dead feed must not take down the forecast chain.
+      - name: Collect supply depth + sales volume + Steam listings (parallel)
         continue-on-error: true
         # The lis-skins ladder takes ~7 min. Without a cap a hung collector would hold the
         # job to its 60-min limit and fail the run; the cap fails only this step.
@@ -234,9 +238,13 @@ jobs:
           echo "📊 Collecting completed-sale volume (Skinport, 1 call ~2s)..."
           python scripts/run_sales_volume.py --archive-dir ../archive/price-archive &
           PID_VOLUME=$!
+          echo "🛒 Collecting Steam active sell-listing counts (TastyRock, keyless, 1 call ~1s)..."
+          python scripts/run_steam_listings.py --archive-dir ../archive/price-archive &
+          PID_STEAM=$!
           FAIL=0
           wait $PID_SUPPLY || { echo "::warning::Supply depth collection failed"; FAIL=1; }
           wait $PID_VOLUME || { echo "::warning::Sales volume collection failed"; FAIL=1; }
+          wait $PID_STEAM || { echo "::warning::Steam listings collection failed"; FAIL=1; }
           exit $FAIL
 
       # `continue-on-error`: Price Forecast and Backtest Accuracy chain off this workflow's
