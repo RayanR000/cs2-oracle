@@ -10,10 +10,8 @@
     # verify connectivity and payload shapes without writing
     venv/bin/python scripts/run_supply_depth.py --dry-run
 
-This writes **only** to `price-archive/supply-YYYY-MM.parquet`. It never touches
-Postgres, which is deliberate: `backend/.env` points at production Supabase and
-the engine binds at import, so a collector that imports `database` inherits a
-prod connection it has no need for. Nothing here imports it.
+This writes **only** to `price-archive/supply-YYYY-MM.parquet`. There is no database
+(retired in Phase 4), and nothing here imports `database`.
 
 Exit codes: 0 on success, 1 if every feed failed. A run where *some* feeds failed
 still exits 0 but reports the failures in its JSON summary — see

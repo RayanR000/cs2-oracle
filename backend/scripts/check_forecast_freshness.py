@@ -7,10 +7,8 @@ reported success while storing zero rows. ``item_forecasts`` accumulated only 5
 distinct forecast dates in eight months for the same reason: nothing asserted
 the output.
 
-The verdict reads the monthly ops partitions (``db/ops_store.py``), the store every scoring
-and serving reader uses since Phase 2. Postgres went read-only on 2026-10-30, so its newest
-date is reported for comparison only: behind the partitions, or unreadable, is a ``::notice``.
-Missing partitions are a stale verdict, not a crash.
+The verdict reads the monthly ops partitions (``db/ops_store.py``), the only store since
+Postgres was retired in Phase 4. Missing partitions are a stale verdict, not a crash.
 
 Usage:
     python scripts/check_forecast_freshness.py

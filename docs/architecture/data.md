@@ -1,13 +1,20 @@
 # Data Architecture
 
+> **Current state (2026-12-09): there is no database and no API.** Postgres/Supabase was
+> retired in Phase 4 (`../changelog/2026-11-22-engine-deleted.md`) and the API with it
+> (`../changelog/2026-11-22-api-retired.md`). All state is Parquet in `RayanR000/cs2-oracle-data`:
+> prices in `price-archive/`, the forecast record in the `ops/` monthly partitions, read through
+> `db/ops_store.py` and written through `db/ops_partitions.py`. Sections below that describe
+> Supabase tables, DB fallbacks, API routes or migrations are kept as history and say so.
+
 ## Motivation
 
-Supabase has a 500 MB limit and the daily OHLCV history does not fit in it. Analysis and
+Supabase had a 500 MB limit and the daily OHLCV history did not fit in it. Analysis and
 training need full daily granularity for lags, SMAs, momentum, event impact and forecasts.
 
-**Solution:** full history lives in Parquet, in a separate repo. Supabase is a lean
-serving layer and a fallback. Training and analysis read Parquet locally via DuckDB
-instead of querying Supabase over the network.
+**Solution:** full history lives in Parquet, in a separate repo, read locally via DuckDB.
+Until Phase 4 Supabase was a lean serving layer and a fallback; since 2026-11-22 Parquet is
+the only store.
 
 ---
 
@@ -69,7 +76,7 @@ taking rarity coverage 50.6% → 99.9% (2026-08-07). The `items` table
 the fallback read. ByMykel metadata *features* (`BYMYKEL_META_FEATURES`) are a
 separate, refuted modelling input — not the rarity fill path.
 
-Supabase (serving + fallback):
+Supabase (serving + fallback) — HISTORICAL, deleted in Phase 4:
   ├─ items (+ is_backfilled, is_trainable) — `is_backfilled` is the SERVE universe and the
   │                                    only thing predict reads from the DB; the TRAIN
   │                                    universe is derived from the archive instead
@@ -101,11 +108,9 @@ a NULL slug.
 history, so the Aggregator logs rows it changed, removed or back-filled in the trailing 14 days
 (`scripts/log_price_revisions.py`, `changelog/2026-10-01-price-revision-log.md`).
 
-**`ops/` is read before the DB.** `db/parquet.py:39` points at `price-archive/ops/` and
-API routes query it first, falling back to Supabase only when the Parquet read returns
-nothing or raises — see `api/routes/items.py:532-586` for the pattern (`_trends_parquet`
-then the DB query), repeated for predictions (:728), item events (:862), event impacts
-(:878) and sentiment (:1072). Nested values in `ops/` are
+**`ops/` is the only operational store.** `db/parquet.py` points at `price-archive/ops/`;
+every reader goes through `db/ops_store.py` (DuckDB views named like the old tables). Until
+Phase 4 the API read `ops/` first and fell back to Supabase; both are deleted. Nested values in `ops/` are
 stored as **JSON text store-wide** (`db/parquet.py::_jsonify_nested`), because DuckDB
 infers a nested column's SQL type from the batch's contents; see
 `docs/changelog/2026-08-05-backtest-red-triage.md`.
@@ -177,21 +182,11 @@ Daily aggregator ──▶ snapshot CSV ──▶ append_to_parquet.py ──▶
 
 Training / backtest / analysis (DuckDB + read_parquet over price-archive/)
   └─ fetch_price_history(backfilled_only=True) — local, no network
-  └─ results ──▶ price-archive/ops/*.parquet  (+ Supabase mirror)
-
-API serving:
-  GET /items/{id}/price-history   → Supabase price_history only  (see below)
-  GET /items/{id}/trends          → ops/item_forecasts.parquet, DB fallback
-  GET /items/{id}/prediction      → ops/item_forecasts.parquet, DB fallback
-  GET /items/{id}/events|impacts  → ops/*.parquet, DB fallback
+  └─ results ──▶ price-archive/ops/<table>/YYYY-MM.parquet  (db/ops_partitions.py)
 ```
 
-**Long-range price history does not work.** `api/routes/items.py:409` (`get_price_history`) accepts
-`days` up to 5000 and queries Supabase `PriceHistory` unconditionally — there is no
-DuckDB/Parquet branch at any `days` threshold. Because `price_history` is stale, any
-request beyond the last few days of coverage returns near-nothing, silently. Routing this
-endpoint at the archive the way the forecast and event endpoints already do is unbuilt
-work, not shipped behaviour.
+There is no serving layer: the API was retired on 2026-11-22, and the product is the Parquet
+forecast record until the frontend rebuild.
 
 ### Storage Breakdown
 
@@ -267,12 +262,16 @@ that figure. `ops/` tables are UPSERT-or-append-and-dedup and stay under a few M
 | Operation | Before | After |
 |-----------|--------|-------|
 | Training / analysis read | Supabase query over network (~2-5s) | DuckDB local Parquet (~200ms) |
-| API listing filter | Correlated `EXISTS` subquery on `price_history` | `is_backfilled` column index |
-| API forecast / event reads | Supabase round-trip | `ops/*.parquet` via DuckDB, DB fallback |
+
+(The two API rows that stood here were deleted with the API on 2026-11-22.)
 
 ---
 
 ## Schema Changes
+
+> **Historical.** The `items` table, migrations and `init_local_db.py` below were deleted with
+> the engine in Phase 4. `is_backfilled` now lives in `ops/items.parquet` and is read through
+> `models/serve_universe.served_items`.
 
 ### `items` table — `is_backfilled` column
 
@@ -363,21 +362,21 @@ no longer resolves. See `docs/changelog/2026-08-01-deterministic-backtest.md`.
 | `normalize_price_schema.py` | One-off: one schema for every prices file — materialise `source`, cast `day` to DATE, canonical order. Idempotent; dry-run by default |
 | `compact_price_archive.py` | One-off: drop the redundant `median_price`/`min_price`/`max_price` columns and retire `snapshots-*`. Idempotent; dry-run by default |
 | `db/parquet.py` | The `ops/` store: `append()` (concat-and-dedup, full rewrite) and `query()` (DuckDB context manager). Serialises nested values to JSON text |
-| `init_local_db.py` | Rebuild a local `items` table from the archive and re-derive `is_backfilled` |
+| `db/ops_store.py` / `db/ops_partitions.py` | Read / write the `ops/` monthly partitions (the forecast record) |
+| ~~`init_local_db.py`~~ | Rebuilt a local `items` table. **Script deleted** with the engine in Phase 4 |
 | ~~`export_historical_parquet.py`~~ | One-time: csmarketapi.db → year-split Parquet. **Script deleted**; only the changelog record survives |
 | ~~`merge_hf_dataset.py`~~ | One-time: HuggingFace CS2 dataset → 2026 Parquet. **Script deleted**; see `docs/changelog/2026-07-20-hf-dataset-merge.md` |
 
 ### Daily run
 
 ```
-Aggregator Market Update — GitHub Actions, cron 23:00 UTC
-  ├─ run_task.py migrate
+Aggregator Market Update — dispatched 23:17 UTC by a Railway cron (GitHub cron is the backup)
   ├─ Resolve snapshot date  (collectors/snapshot_date.py → AGGREGATOR_SNAPSHOT_DATE)
   ├─ run_task.py aggregate
   │    ├─ 7 CSGOTrader price endpoints + exchange_rates.json
   │    ├─ 12 source labels → /tmp/aggregator-snapshots-$DATE.csv
   │    ├─ /tmp/aggregator-backfilled-$DATE.csv, /tmp/exchange-rates-$DATE.csv
-  │    └─ CollectionRun row (no prices written to Supabase)
+  │    └─ no database writes (collection_runs dropped in Phase 4)
   ├─ Checkout RayanR000/cs2-oracle-data  (needs CS2_DATA_REPO_TOKEN)
   ├─ append_to_parquet.py --date $SNAPSHOT_DATE --out-dir ../archive
   │    └─ collapse to daily OHLCV → prices-YYYY-MM / exchange-rates-YYYY

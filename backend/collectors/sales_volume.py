@@ -38,9 +38,8 @@ over 4.47M rows and nothing here reopens that.
 - Skinport's WAF answers **403 with an HTML challenge** to Cloudflare-owned
   egress (AS13335), including consumer WARP. That is about *where* you call
   from, not the endpoint -- check the egress IP before concluding it is down.
-- Never run from `backend/` if you care where writes land: `.env` there points
-  at production Supabase. Nothing in this module imports `database`, so it has
-  no DB connection to inherit.
+- Nothing in this module imports `database` (an ORM schema only since Phase 4;
+  there is no database), so it writes nowhere but its Parquet output.
 - The entry point must report row counts. `scripts/run_task.py`'s zero-row guard
   is the only thing standing between a dead collector and a green badge.
 """

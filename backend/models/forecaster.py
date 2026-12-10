@@ -2039,8 +2039,7 @@ class ItemForecaster:
             # backtest_forecasts() — which refreshes — and only then calls this,
             # in the same process, so the labels fitted here are the ones the
             # headline just reported.
-            # Since Phase 2 PR 4 from the ops partitions: the backtest writes outcomes there
-            # even on a night Postgres is read-only.
+            # From the ops partitions (since Phase 2 PR 4), the only store since Phase 4.
             from db import ops_store
 
             rows = ops_store.reader(("forecast_outcomes",))("""
@@ -2378,9 +2377,9 @@ class ItemForecaster:
         function of the data the model trains on. The managed Postgres never got
         an ``is_trainable`` column, so the old DB read threw and fell back to
         loading every slug (41,885), which OOMed a cold retrain. ``universe=
-        "serve"`` still reads ``is_backfilled`` from the DB — the DB's one job
-        here (`backend/AGENTS.md`) — with the same archive derivation as a
-        fallback.
+        "serve"`` reads ``is_backfilled`` from the partitions' ``items.parquet``
+        via ``serve_universe.served_items``, with the same archive derivation
+        as a fallback.
 
         Split out of ``fetch_price_history`` because the voted-frame cache key
         has to include it — two runs with different backfill sets produce
@@ -4369,8 +4368,8 @@ class ItemForecaster:
     def _add_item_identity_features(self, df: pd.DataFrame) -> pd.DataFrame:
         """Add item identity features (is_stattrak, is_knife, quality_rank, etc.).
 
-        Fetches item names from the DB and parses them into structured identity
-        features. Items not found in the DB get default (0) values.
+        Fetches item names from the partitions' ``items.parquet`` and parses them into
+        structured identity features. Items not found there get default (0) values.
         """
         logger.info("Adding item identity features...")
 

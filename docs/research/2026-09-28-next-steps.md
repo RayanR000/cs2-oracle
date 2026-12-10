@@ -1,6 +1,11 @@
 # Next steps — 2026-09-28
 
-The live action list. It replaces the August series (`2026-08-07` → `2026-08-16-next-steps.md`),
+> **Superseded (2026-12-09).** Not maintained since 2026-10-11. Open work now lives in the
+> preregistrations under `docs/research/` (quantile-width, tier-coverage, lag-centre) and the
+> handoff in `docs/plans/` for the current read; settled arms are in `docs/experiment_log.csv`.
+> Kept as a dated record.
+
+This was the live action list. It replaces the August series (`2026-08-07` → `2026-08-16-next-steps.md`),
 which was pruned in `2b5330d` on 2026-09-15 without a successor. By then the 08-16 list had
 already handed its ranking to §12 of `2026-08-19-deep-model-review.md`. Recover any pruned file with
 `git show 2b5330d^:docs/research/2026-08-16-next-steps.md`.

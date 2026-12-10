@@ -1,6 +1,6 @@
 ---
 name: archive-analyst
-description: Queries the Parquet price archive with DuckDB and reports findings. Use whenever a question needs numbers out of price-archive/ — price history for an item, coverage or gap checks, source/tier breakdowns, day counts, joins against item metadata, or reads of the ops tables (item_forecasts, forecast_outcomes, prediction_accuracy, collection_runs). Prefer this over querying the Supabase DB for any window longer than ~14 days. Read-only; it never writes.
+description: Queries the Parquet price archive with DuckDB and reports findings. Use whenever a question needs numbers out of price-archive/ — price history for an item, coverage or gap checks, source/tier breakdowns, day counts, joins against item metadata, or reads of the ops tables (the item_forecasts / forecast_outcomes / candidate monthly partitions, items.parquet, prediction_accuracy). There is no database to query instead. Read-only; it never writes.
 tools: Read, Grep, Glob, Bash
 model: inherit
 color: blue
@@ -22,8 +22,8 @@ print(c.sql('''<query>''').df().to_string())
 ```
 
 `duckdb.connect()` with no argument is required. Do not import anything from the backend
-package and do not run project scripts: `backend/.env` points `DATABASE_URL` at production
-Supabase, and importing `database.py` builds a live engine against it.
+package and do not run project scripts: a script can write the partitions, and this agent is
+read-only. (There is no database since Phase 4; `database.py` is only an ORM schema.)
 
 ## Layout
 
@@ -38,12 +38,16 @@ price-archive/
 ├── exchange-rates-2026.parquet, exchange-rates-history.parquet
 ├── volume-panel / stattrak-panel / supply-history / bid-panel / supply-YYYY-MM /
 │                              event-calendar .parquet   — recoverable-data sidecars
-└── ops/*.parquet              mirrors of the operational DB tables
+└── ops/                       operational state (the only store since Phase 4)
 ```
 
-`ops/` holds `item_forecasts`, `forecast_outcomes`, `prediction_accuracy`,
-`collection_runs`, `accuracy_alerts`, `events`, `event_impacts_denorm` — seven files; there is
-no `supply_snapshots` mirror (supply lives in the top-level `supply-*` sidecars).
+`ops/` holds the monthly partition directories `item_forecasts/`, `forecast_outcomes/`,
+`forecast_candidates/`, `forecast_candidate_outcomes/` (`YYYY-MM.parquet`, the live record) plus
+`items.parquet` and `prediction_accuracy.parquet`. The single files `item_forecasts.parquet` and
+`forecast_outcomes.parquet` are old mirrors, short of the partitions: never read them for a panel.
+`collection_runs`, `accuracy_alerts`, `parity_runs`, `events` and `event_impacts_denorm` are
+frozen leftovers that nothing writes any more. There is no `supply_snapshots` mirror (supply
+lives in the top-level `supply-*` sidecars).
 Nested values in these are **JSON text**, not structs — parse them, don't dot into them. Run
 `DESCRIBE` before assuming, because files predating the serialiser held real Parquet structs.
 

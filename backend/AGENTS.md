@@ -1,11 +1,12 @@
 # CS2 Oracle — Backend
 
-Run everything from this directory through `venv/bin/python`. Note that `.env` here
-points at production Supabase — see the root `AGENTS.md` gotcha before running scripts.
+Run everything from this directory through `venv/bin/python`. There is no database: state is the
+Parquet partitions in the data repo (root `AGENTS.md` gotcha). A `DATABASE_URL` left in a local
+`.env` is unused.
 
 **Training data comes from Parquet, not the DB.** `fetch_price_history(backfilled_only=True)`
-reads `price-archive/*.parquet` via DuckDB. The DB supplies only the `is_backfilled` flag and
-events metadata.
+reads `price-archive/*.parquet` via DuckDB. The `is_backfilled` flag (the served universe) comes
+from `ops/items.parquet` through `models/serve_universe.served_items`.
 
 ## Invariants
 
@@ -72,10 +73,9 @@ re-injected after `/compact` — **read the rule yourself before starting work i
   re-running any `ab_test_*.py`** — the guard is the invariant, not a one-time fix. The six that
   skipped `_apply_feature_allowlist` (measuring a 138–180-column model where production serves 28)
   now apply it. → `changelog/2026-08-13-the-null-verdicts-were-not-all-tested.md`
-- **Neither copy of `ops/forecast_outcomes.parquet` is the full scored panel — query prod
-  Postgres read-only for any panel figure.** (Postgres is read-only since 2026-10-30; the monthly
-  partitions under `ops/forecast_outcomes/`, read through `db/ops_store.py`, are now the panel.
-  This warning is about the single file.) The **durable** archive that CI writes is fresh
+- **Neither copy of the single file `ops/forecast_outcomes.parquet` is the full scored panel —
+  read the monthly partitions under `ops/forecast_outcomes/` through `db/ops_store.py` for any
+  panel figure.** History, measured 2026-08-12: the **durable** archive that CI writes is fresh
   and its cells are complete, but shallow: 70,409 rows over 10 dates, with 2025-12-01 and
   2026-07-17 absent entirely. Your **local working copy** is the dangerous one — deep but stale
   since 2026-08-02, missing 36% of the ≥$1 rows, and its surviving rows in a deficient cell are

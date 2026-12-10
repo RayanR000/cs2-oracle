@@ -71,9 +71,9 @@ and `backtest/scoring.py`.
 
 ## Safety
 
-`backend/.env` points at production Supabase and `config.py` reads `.env` relative to the
-working directory. From `backend/` you are pointed at prod. Read and query only; never run a
-script that writes, resolves, or rescores.
+There is no database, but backtest scripts write the ops partitions (`db/ops_partitions.py`),
+and a local run writes the local copy. Read and query only; never run a script that writes,
+resolves, or rescores.
 
 ## Reporting
 

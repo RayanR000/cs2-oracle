@@ -9,8 +9,8 @@ Layout (docs/specs/2026-10-11-postgres-to-parquet-history-design.md):
     ops/items.parquet
 
 The partitions are the store of record since Postgres went read-only (2026-10-30), and the only
-store since Phase 4. Writers call `upsert` inside `dual_write`, so a failure is logged as an
-`::error` and never fails the run.
+store since Phase 4. The backtest's writers call `upsert` inside `dual_write`, so a failure is
+logged as an `::error` and never fails the run; the forecast writers raise instead.
 
 Guards, all raising PartitionError: a closed month (calendar end + 43 days) is refused without
 `allow_closed`; a column outside the schema the 2026-10-12 backfill wrote fails instead of being

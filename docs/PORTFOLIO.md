@@ -4,8 +4,8 @@ A production forecasting system for the Counter-Strike 2 skin market, built solo
 It runs unattended every day, and most of the work went into the part that decides whether a
 number can be trusted.
 
-**Stack:** Python · LightGBM · split-conformal prediction · DuckDB over Parquet · PostgreSQL
-(Supabase, being retired for Parquet) · FastAPI · GitHub Actions · pytest (~2,900 tests)
+**Stack:** Python · LightGBM · split-conformal prediction · DuckDB over Parquet
+(Postgres retired for a Parquet store, 2026-11) · GitHub Actions · pytest (~2,280 tests)
 
 ---
 
@@ -141,7 +141,7 @@ far.
   selects zero rows once real trading costs are applied.
 - **Small independent sample.** 2026 contains few independent market episodes, so several
   follow-up tests are waiting on their preregistered date counts.
-- **No frontend.** It was removed to be rebuilt; the API is the product surface.
+- **No frontend or API.** The frontend was removed to be rebuilt and the API was retired on 2026-11-22; the product is the Parquet forecast record.
 
 ## Where to look
 

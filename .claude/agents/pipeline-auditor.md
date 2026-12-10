@@ -65,9 +65,9 @@ and compare against the calendar span.
 
 ## Safety
 
-`backend/.env` points `DATABASE_URL` at production Supabase and `config.py` reads `.env`
-relative to the working directory, so anything run from `backend/` is pointed at prod.
-Read-only inspection only: no `run_task.py`, no collectors, no migrations, no writes. If
+There is no database since Phase 4, but `run_task.py`, the collectors and the backtest write
+the archive and the ops partitions. Read-only inspection only: no `run_task.py`, no collectors,
+no writes. If
 answering a question would require a write, say what you would need and stop.
 
 ## Reporting

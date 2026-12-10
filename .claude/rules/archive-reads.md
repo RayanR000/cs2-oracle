@@ -54,19 +54,18 @@ paths:
   (`changelog/2026-10-30-feedback-and-blend-read-ops-partitions.md`) so do the served-coverage
   feedback panel, the prior-day blend and the tier bias fit, and since PR 2
   (`changelog/2026-10-30-candidate-resolution-reads-ops-partitions.md`) candidate resolution,
-  which also writes the partitions directly when Postgres cannot take writes. Every other
-  reader still reads Postgres until its PR (`specs/2026-10-13-ops-readers-switch-design.md`);
-  the parity check and `ops-sync.yml` that compared and repaired the two stores were deleted in
-  Phase 4 PR 3 (`changelog/2026-11-22-parity-and-sync-deleted.md`): with Postgres read-only
-  since 2026-10-30 there was nothing left to compare. Tests get a temp `OPS_DIR` from conftest's `_hermetic_ops_dir`.
-  `changelog/2026-10-12-ops-dual-write.md`.
-- **Operational tables live in `price-archive/ops/*.parquet`.** API routes read Parquet
-  first with a DB fallback. See `db/parquet.py`.
-- ⚠️ **NEITHER copy of `ops/forecast_outcomes.parquet` is the full scored panel, and the LOCAL
-  one is biased. Query prod Postgres read-only for any panel figure.** (Since Postgres went
-  read-only on 2026-10-30, read the monthly partitions through `db/ops_store.py` instead; this
-  warning is about the single file.) Measured 2026-08-12,
-  all three stores at once:
+  which also writes the partitions directly. Since Phase 4 every reader uses the partitions and
+  there is no Postgres at all (`changelog/2026-11-22-engine-deleted.md`); the parity check and
+  `ops-sync.yml` that compared and repaired the two stores were deleted in Phase 4 PR 3
+  (`changelog/2026-11-22-parity-and-sync-deleted.md`). Tests get a temp `OPS_DIR` from
+  conftest's `_hermetic_ops_dir`. `changelog/2026-10-12-ops-dual-write.md`.
+- **Operational state lives in `price-archive/ops/` in the data repo**: the monthly partitions
+  above plus single files such as `prediction_accuracy.parquet`. There is no API and no DB
+  fallback (`changelog/2026-11-22-api-retired.md`). See `db/parquet.py` and `db/ops_store.py`.
+- ⚠️ **NEITHER copy of the single file `ops/forecast_outcomes.parquet` is the full scored
+  panel, and the LOCAL one is biased. Never read it for a panel figure: read the monthly
+  partitions through `db/ops_store.py`** (as of 2026-10-30 the single file was 60,737 rows short
+  of them). History, measured 2026-08-12 across all three stores while Postgres still existed:
   - **Postgres: 121,699 rows / 12 forecast dates** — the only complete source.
   - **Durable (`RayanR000/cs2-oracle-data`, CI-written): fresh but SHALLOW.** 70,409 rows / 10
     dates, `max resolved_at` matching Postgres to the second, and every cell **complete** —
