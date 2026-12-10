@@ -16,7 +16,17 @@ On 2026-12-10 I ran exploratory walk-forward tests on the 2016-2025 Steam archiv
 
 The CNN is a 1D conv stack over a 60-day window (two channels: price relative to the anchor in units of vol20, and an observed-mask) concatenated with five tabular features. The MLP on the tabular features alone tied LightGBM, so the gain is from the window. CNN coverage ran 1-1.5pp below LightGBM's, so part of the score gain is a narrower band at slightly lower coverage; this was not matched. A LoRA-fine-tuned Chronos-Bolt arm tied its zero-shot version and was 5-7% worse than the CNN at h=7 and h=14 on a 300-item subset, so no foundation-model arm is proposed.
 
-This is **exploratory, on a different era, series and width denominator than the served panel, and is excluded from every bar below.** No served-panel number has been computed for any window model.
+This is **exploratory, on a different era, series and width denominator than the served panel, and is excluded from every bar below.**
+
+**Live-era check, same day, before any freeze or window number.** The same harness (MLP, CNN, LightGBM, per-tier multiplier; `hw` from vol20, not the served band) was run on the voted composite the pipeline serves: 1,422 served items, 2026 only, rows within 25 days before or h days after a composition-break day excluded, windows masked before the latest break. Fit through 2026-09-30 (purged by h), calibration 10-01..10-14, test forecast dates 2026-10-15..11-18 (every second day, ~17k rows per horizon). It stops before 2026-11-19, so it touches no date of the 12-09 window or of this prereg's window. Interval-score ratios, 90% block-bootstrap intervals:
+
+| h | CNN / LightGBM | CNN / MLP | CNN / multiplier | LightGBM / multiplier |
+|---|---|---|---|---|
+| 3 | 1.000 [0.970, 1.013] | 0.921 [0.901, 0.949] | 0.917 | 0.918 |
+| 7 | 1.008 [0.992, 1.037] | 0.955 [0.928, 1.008] | 0.897 | 0.890 |
+| 14 | 1.008 [0.987, 1.019] | 0.951 [0.938, 0.981] | 0.891 | 0.884 |
+
+On live-era data the CNN ties LightGBM (no edge) and beats the plain MLP by 5-8%, and both beat the multiplier by 8-11%. So the 4-7% advantage over LightGBM seen on 2016-2025 Steam data did **not** reproduce here. CNN coverage ran 86-88% against LightGBM's 84-86%, so it is not a narrower band either. The test is short (about 17 dates) and small-fit, so it is low-powered. **No design change is made because of it**; the expected outcome of bar 5 (beat the tabular PyTorch arm) is now NO_GAIN_OVER_TABULAR_NN or UNDERPOWERED, and this prereg exists to find out on frozen, unseen dates.
 
 ## The one question
 

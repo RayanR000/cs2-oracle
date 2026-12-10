@@ -30,3 +30,7 @@ Older Steam-only era and my own volatility-scaled baseline, not the served band.
 ## Consequence
 
 Do not propose event or release features for width. The width work stays with the frozen LightGBM and PyTorch arms (`2026-12-09-quantile-width-preregistration.md`), read ~12-11/12-15/12-22. Separately, `event-calendar.parquet` is stale since 2026-08-16 and nothing refreshes it; refresh it only if a future use needs it.
+
+## Addendum: window-CNN width on live-era data (2026-12-10)
+
+The 2016-2025 Steam result for a CNN over the raw 60-day price window (4-7% better than LightGBM width, 20-29% better than the multiplier) did not reproduce on the served voted composite: 1,422 items, 2026 only, break days excluded, fit ≤ 09-30, test forecast dates 10-15..11-18. CNN / LightGBM 1.000 / 1.008 / 1.008 at h=3/7/14 (90% intervals include 1), CNN / MLP 0.92-0.96, CNN / multiplier 0.89-0.92. About 17 test dates, so low power. See the preregistration `research/2026-12-10-window-cnn-width-preregistration.md` for the table and what it changes.
