@@ -5,19 +5,18 @@
 # exhausted: it runs the same daily pipeline on this machine and force-pushes
 # the refreshed archive to RayanR000/cs2-oracle-data.
 #
-# Runs the PRODUCTION migration against Supabase (backend/.env) unless --no-db,
-# and force-pushes the data repo's main branch (the intended once-per-day squash).
-# The aggregate step itself needs no database since Phase 4 PR 2b: its catalog is
+# Force-pushes the data repo's main branch (the intended once-per-day squash).
+# Needs no database: Postgres was retired in Phase 4, and the aggregate step's catalog is
 # the clone's ops/items.parquet, and new-item discovery writes there. Requires push access to
 # RayanR000/cs2-oracle-data via your git/gh credentials.
 #
 # Does NOT run the forecast chain (Price Forecast -> Backtest) -- those are
 # separate workflows and also need Actions minutes.
 #
-# --no-db: skip the DB migration and produce the snapshot straight from the
-#   csgotrader dumps (scripts/export_snapshot_dbfree.py) instead of the aggregate
-#   task. Use when Supabase is unreachable; the raw dump is the full universe, so
-#   daily coverage is unaffected.
+# --no-db: produce the snapshot straight from the csgotrader dumps
+#   (scripts/export_snapshot_dbfree.py) instead of the aggregate task. The name is
+#   historical (it used to skip a DB migration); the raw dump is the full universe,
+#   so daily coverage is unaffected.
 #
 # Usage:  ./run_daily_local.sh [--no-db]
 #
@@ -66,12 +65,9 @@ export AGGREGATOR_OPS_DIR="$ARCHIVE_DIR/price-archive/ops"
 
 set -o pipefail
 if [ "$NO_DB" -eq 1 ]; then
-  echo "== [1/6] DB migration SKIPPED (--no-db) =="
-  echo "== [4/6] Export snapshot from dumps (no Supabase) =="
+  echo "== [4/6] Export snapshot from dumps (--no-db) =="
   "$PY" scripts/export_snapshot_dbfree.py --date "$SNAPSHOT_DATE" 2>&1 | tee aggregator.log
 else
-  echo "== [1/6] DB migration =="
-  "$PY" scripts/run_task.py migrate
   echo "== [4/6] Aggregate (catalog from the clone's items.parquet) =="
   "$PY" scripts/run_task.py aggregate 2>&1 | tee aggregator.log
 fi
