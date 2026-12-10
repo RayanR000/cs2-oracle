@@ -64,6 +64,24 @@ def _overlap_by_date(rows_last, rows_gbm) -> dict:
     return overlap
 
 
+def _width_ok(width_delta: float | None, delta_coverage: PairedDailyInterval) -> bool:
+    """The challenger may not win by changing the band.
+
+    Wider than the champion by more than MAX_WIDTH_DELTA_PP: never (extra width buys coverage).
+    Narrower by more than that: only if coverage is not lower (CI lower bound >= 0), because a
+    narrower band that still covers at least as often is a better band, not a cheaper one. Equal
+    within tolerance: the ordinary MAX_COVERAGE_REGRESSION bar applies. Amended 2026-12-09; see
+    `docs/changelog/2026-12-09-centre-promotion-gate-fixes.md`.
+    """
+    if width_delta is None:
+        return False
+    if width_delta > MAX_WIDTH_DELTA_PP:
+        return False
+    if width_delta < -MAX_WIDTH_DELTA_PP:
+        return delta_coverage.lower is not None and delta_coverage.lower >= 0
+    return True
+
+
 def evaluate_centre_promotion(
     *,
     horizon: int,
@@ -182,8 +200,7 @@ def evaluate_centre_promotion(
         and delta_mae.point < 0
         and delta_coverage.lower is not None
         and delta_coverage.lower >= -MAX_COVERAGE_REGRESSION
-        and width_delta is not None
-        and abs(width_delta) <= MAX_WIDTH_DELTA_PP
+        and _width_ok(width_delta, delta_coverage)
     ):
         verdict = PASS_FOR_MANUAL_PROMOTION
         reasons: tuple[str, ...] = ()

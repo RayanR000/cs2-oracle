@@ -129,3 +129,22 @@ def test_thousands_of_rows_still_fail_without_dates():
     gbm = _rows(dates, items=2000, err=2.0)
     result = _evaluate(last, gbm, expected_batches=5, observed_batches=5)
     assert result.verdict == "INSUFFICIENT_EVIDENCE"
+
+
+def test_narrower_band_that_covers_no_less_passes():
+    dates = _dates(20)
+    result = _evaluate(_rows(dates, err=1.0, width=9.9), _rows(dates, err=2.0, width=10.0))
+    assert result.verdict == "PASS_FOR_MANUAL_PROMOTION"
+
+
+def test_narrower_band_that_covers_less_is_unresolved():
+    dates = _dates(20)
+    last = [dict(r, in_interval=(r["item_id"] != 0)) for r in _rows(dates, err=1.0, width=9.9)]
+    result = _evaluate(last, _rows(dates, err=2.0, width=10.0))
+    assert result.verdict == "UNRESOLVED"
+
+
+def test_wider_band_never_passes():
+    dates = _dates(20)
+    result = _evaluate(_rows(dates, err=1.0, width=10.1), _rows(dates, err=2.0, width=10.0))
+    assert result.verdict == "UNRESOLVED"
