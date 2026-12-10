@@ -64,6 +64,24 @@ def _overlap_by_date(rows_last, rows_gbm) -> dict:
     return overlap
 
 
+def _width_ok(width_delta: float | None, delta_coverage: PairedDailyInterval) -> bool:
+    """The challenger may not win by changing the band.
+
+    Wider than the champion by more than MAX_WIDTH_DELTA_PP: never (extra width buys coverage).
+    Narrower by more than that: only if coverage is not lower (CI lower bound >= 0), because a
+    narrower band that still covers at least as often is a better band, not a cheaper one. Equal
+    within tolerance: the ordinary MAX_COVERAGE_REGRESSION bar applies. Amended 2026-12-09; see
+    `docs/changelog/2026-12-09-centre-promotion-gate-fixes.md`.
+    """
+    if width_delta is None:
+        return False
+    if width_delta > MAX_WIDTH_DELTA_PP:
+        return False
+    if width_delta < -MAX_WIDTH_DELTA_PP:
+        return delta_coverage.lower is not None and delta_coverage.lower >= 0
+    return True
+
+
 def evaluate_centre_promotion(
     *,
     horizon: int,
@@ -72,10 +90,19 @@ def evaluate_centre_promotion(
     candidate_versions,
     candidate_fingerprints,
     expected_batches: int,
+    artifact_versions=None,
     observed_batches: int,
     resolution_ok: bool = True,
 ) -> PromotionResult:
-    """Paired centre verdict for one horizon. Never mutates configuration."""
+    """Paired centre verdict for one horizon. Never mutates configuration.
+
+    *candidate_fingerprints* is an iterable of ``(forecast_date, fingerprint)`` pairs. The
+    fingerprint hashes the run's ``feature_cutoff_at`` and that night's feedback factor, so it is
+    unique per nightly batch by construction: the integrity check is one fingerprint PER DATE
+    (a retry with a different config inside one batch), not one across the window, which no
+    window longer than a night could pass. What must hold across the window is one candidate
+    version and one model artifact (*artifact_versions*).
+    """
     shared = sorted(set(str(r["forecast_date"]) for r in rows_last) & set(str(r["forecast_date"]) for r in rows_gbm))
     completeness = (observed_batches / expected_batches) if expected_batches else 0.0
 
@@ -96,14 +123,20 @@ def evaluate_centre_promotion(
     overlap = _overlap_by_date(rows_last, rows_gbm)
     bad_overlap = sorted(k for k, (inter, union) in overlap.items() if union and inter / union < MIN_ROW_OVERLAP)
     versions = set(candidate_versions or ())
-    fingerprints = set(candidate_fingerprints or ())
+    per_date: dict[str, set] = {}
+    for fdate, fp in candidate_fingerprints or ():
+        per_date.setdefault(str(fdate), set()).add(fp)
+    mixed_dates = sorted(d for d, fps in per_date.items() if len(fps) != 1)
+    artifacts = set(artifact_versions) if artifact_versions is not None else None
     integrity_reasons = []
     if bad_overlap:
         integrity_reasons.append(f"row overlap below {MIN_ROW_OVERLAP} on {len(bad_overlap)} date(s)")
     if len(versions) != 1:
         integrity_reasons.append(f"mixed candidate versions: {sorted(versions)}")
-    if len(fingerprints) != 1:
-        integrity_reasons.append(f"mixed config fingerprints: {len(fingerprints)} distinct")
+    if mixed_dates:
+        integrity_reasons.append(f"mixed config fingerprints within {len(mixed_dates)} date(s)")
+    if artifacts is not None and len(artifacts) != 1:
+        integrity_reasons.append(f"mixed artifact versions: {sorted(artifacts)}")
     if completeness < MIN_BATCH_COMPLETENESS:
         integrity_reasons.append(f"batch completeness {completeness:.2f} < {MIN_BATCH_COMPLETENESS}")
     if not resolution_ok:
@@ -167,8 +200,7 @@ def evaluate_centre_promotion(
         and delta_mae.point < 0
         and delta_coverage.lower is not None
         and delta_coverage.lower >= -MAX_COVERAGE_REGRESSION
-        and width_delta is not None
-        and abs(width_delta) <= MAX_WIDTH_DELTA_PP
+        and _width_ok(width_delta, delta_coverage)
     ):
         verdict = PASS_FOR_MANUAL_PROMOTION
         reasons: tuple[str, ...] = ()

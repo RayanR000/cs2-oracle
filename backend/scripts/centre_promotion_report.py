@@ -58,7 +58,7 @@ def load_horizon_frame(read, horizon: int) -> dict:
         for r in read(
             f"""
         SELECT c.item_id, c.forecast_date,
-               c.candidate_name, c.candidate_version, c.config_fingerprint,
+               c.candidate_name, c.candidate_version, c.config_fingerprint, c.artifact_version,
                c.centre_price AS c_mid, c.predicted_price_low AS c_low,
                c.predicted_price_high AS c_high,
                co.base_price AS c_base, co.actual_price AS c_actual,
@@ -115,6 +115,7 @@ def load_horizon_frame(read, horizon: int) -> dict:
                 "high": float(r["c_high"]),
                 "version": r["candidate_version"],
                 "fingerprint": r["config_fingerprint"],
+                "artifact_version": r["artifact_version"],
             }
         )
 
@@ -202,7 +203,8 @@ def build_centre_report(horizon: int, frame: dict) -> dict:
         rows_last=rows_last,
         rows_gbm=rows_gbm,
         candidate_versions={r["version"] for r in cand_rows},
-        candidate_fingerprints={r["fingerprint"] for r in cand_rows},
+        candidate_fingerprints={(str(r["forecast_date"]), r["fingerprint"]) for r in cand_rows},
+        artifact_versions={r.get("artifact_version") for r in cand_rows},
         expected_batches=int(frame.get("expected_batches", 0)),
         observed_batches=int(frame.get("observed_batches", 0)),
         resolution_ok=resolution_ok,
@@ -228,7 +230,8 @@ def build_centre_report(horizon: int, frame: dict) -> dict:
         "expected_batches": int(frame.get("expected_batches", 0)),
         "observed_batches": int(frame.get("observed_batches", 0)),
         "candidate_versions": sorted({r["version"] for r in cand_rows}),
-        "candidate_fingerprints": sorted({r["fingerprint"] for r in cand_rows}),
+        "candidate_fingerprints": len({r["fingerprint"] for r in cand_rows}),
+        "artifact_versions": sorted({str(r.get("artifact_version")) for r in cand_rows}),
         "resolution_ok": resolution_ok,
         "per_date": per_date,
     }
