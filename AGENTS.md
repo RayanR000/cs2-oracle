@@ -29,21 +29,23 @@ the frontend rebuild.
   `aggregator-update.yml`). The local copy also runs *behind* it. Nothing written there is
   committed by this repo.
 - `docs/` — `architecture/`, dated decision records in `changelog/`, `references/`,
-  `research/` (incl. the live action list), design docs in `specs/`, execution checklists
+  `research/` (incl. the preregistrations for open reads), design docs in `specs/`, execution checklists
   in `plans/`, plus `PORTFOLIO.md`, `product.md`, `operations.md` and
   `experiment_log.csv`. Indexed in `docs/README.md`. New specs and plans go in
   `docs/specs/` and `docs/plans/`, not a tool-named subdirectory.
 - `.claude/rules/` — backend subsystem detail, scoped by path so it loads only when you touch
   the matching files. Indexed in `backend/AGENTS.md`.
-- `.github/workflows/` — daily chain: Aggregator (23:00 UTC) → Price Forecast → Backtest
-  Accuracy, each chained off the previous run's success.
+- `.github/workflows/` — daily chain: Aggregator → Price Forecast → Backtest Accuracy, each
+  chained off the previous run's success. The Aggregator is dispatched at 23:17 UTC by a Railway
+  cron (`cs2-oracle-trigger`); GitHub's own schedule is a backup that cancels itself if the
+  dispatch already ran (PR #151). If nightly runs stop, check the Railway token's expiry first.
 
 ## Commands
 
 Backend, from `backend/`, through the venv (`venv/bin/python`, Python 3.13 locally / 3.11 in CI):
 
 - `venv/bin/python -m pytest tests/test_<name>.py -q` — targeted run.
-- `venv/bin/python -m pytest tests/ -q` — full suite (146 modules, ~2,460 tests). It used to take
+- `venv/bin/python -m pytest tests/ -q` — full suite (201 modules, ~2,280 tests collected as of 2026-12-09). It used to take
   ~45s and to hit **production** on the way: `tests/test_price_history.py` had no test
   functions at all, just module-level code that opened a prod session and made five live
   Steam calls with `time.sleep(10)` between them. Deleted 2026-08-10, along with
