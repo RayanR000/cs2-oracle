@@ -7,10 +7,8 @@
     # verify connectivity and payload shape without writing
     venv/bin/python scripts/run_sales_volume.py --dry-run
 
-This writes **only** to `price-archive/volume-YYYY-MM.parquet`. It never touches
-Postgres, and nothing here imports `database` — `backend/.env` points at
-production Supabase and the engine binds at import, so a collector that imports
-it inherits a prod connection it has no need for.
+This writes **only** to `price-archive/volume-YYYY-MM.parquet`. There is no database
+(retired in Phase 4), and nothing here imports `database`.
 
 It does **not** write `prices-*.parquet`'s `volume` column. That column holds
 three different quantities already (a pre-2026 Steam sale count, an HF listing

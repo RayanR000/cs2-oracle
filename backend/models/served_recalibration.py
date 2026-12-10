@@ -243,7 +243,7 @@ def factors_from_panel(
 
 def _load_panel(read, horizons: Iterable[int], *, since: str | None = None) -> pd.DataFrame:
     """Read the scored forecast_outcomes panel through *read*, a `sql -> rows` reader: the ops
-    partitions (`ops_store.reader`) for the served factor, Postgres only for read twice. Columns
+    partitions (`ops_store.reader`). Columns
     narrowed to the estimator's. `since` (ISO date), when set, floors forecast_date to the
     signed-band geometry cutover."""
     # Inlined, not bound: DuckDB has no expanding bind. int() and fromisoformat() are the guard.

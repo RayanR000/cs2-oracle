@@ -43,9 +43,8 @@ NO_OP_STATUSES: tuple[str, ...] = ()
 def check_results(task_name, results) -> None:
     """Exit non-zero unless every result reports real work or a known no-op.
 
-    Extracted from `run_task` so it is testable without a DB session: `.env`
-    here points at PRODUCTION Supabase and the engine binds at import, so a test
-    that instantiated the runner would be querying prod.
+    Extracted from `run_task` so it is testable without running a task (which would
+    hit the live price endpoints).
     """
     results = [r for r in results if isinstance(r, dict)]
 
