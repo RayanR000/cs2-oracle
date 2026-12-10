@@ -5,7 +5,7 @@ is dispatched by hand. Nine workflows exist in `.github/workflows/` (2026-10-13)
 
 | Workflow | Trigger | What it does | Writes |
 |----------|---------|--------------|--------|
-| `aggregator-update.yml` | cron `0 23 * * *` | Fetch 7 CSGOTrader price endpoints + exchange rates | `prices-YYYY-MM.parquet`, `exchange-rates-YYYY.parquet`, `collection_runs`, `ops/items.parquet` |
+| `aggregator-update.yml` | Railway dispatch 23:17 UTC (GitHub cron `17 23 * * *` is the backup) | Fetch 7 CSGOTrader price endpoints + exchange rates | `prices-YYYY-MM.parquet`, `exchange-rates-YYYY.parquet`, `collection_runs`, `ops/items.parquet` |
 | `price-forecast.yml` | `workflow_run` on *Aggregator Market Update* | Predict, and retrain when the model is ≥14 days old | `ops/item_forecasts.parquet`, `ops/item_forecasts/YYYY-MM.parquet`, `ops/forecast_candidates/YYYY-MM.parquet` |
 | `backtest-accuracy.yml` | `workflow_run` on *Price Forecast*, plus cron `0 8 * * 1-6` | Resolve matured forecasts, score them, publish closed months as releases | `ops/forecast_outcomes{.parquet,/YYYY-MM.parquet}`, `ops/forecast_candidate_outcomes/YYYY-MM.parquet`, `ops/prediction_accuracy.parquet`, `ops/accuracy_alerts.parquet` |
 | `forecast-freshness-check.yml` | cron `0 12 * * *` | Independent of the chain: turns "no forecast landed today" into a red run, even on a night the forecast job never ran | nothing |
@@ -90,8 +90,8 @@ label, so they are recoverable at read time. See
   a symlink and not a checkout of `cs2-oracle-data`) holds all price data plus an `ops/`
   layer of operational tables. Editing it changes nothing in production: the durable archive
   is the separate `RayanR000/cs2-oracle-data` repo, which only CI writes.
-- **Supabase** gets only a `CollectionRun` row per run. Prices in `price_history` are
-  stale and not written by this pipeline.
+- **There is no database.** Postgres/Supabase was retired in Phase 4
+  (`docs/changelog/2026-11-22-engine-deleted.md`); the run writes nothing outside the archive.
 
 See `docs/architecture/data.md` for the full archive layout.
 

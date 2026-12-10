@@ -16,24 +16,29 @@ There is **no hang protection except one job-level timeout** — see
 
 | Secret | Used by | If unset |
 |---|---|---|
-| `SUPABASE_DATABASE_URL` | every workflow that touches the DB (all but `schema-drift-check`, which stands up its own throwaway Postgres, and `lint`) | every DB step fails |
 | `CS2_DATA_REPO_TOKEN` | `aggregator-update`, `price-forecast`, `backtest-accuracy`, `archive-restore-day`, `model-diagnostics`, `forecast-freshness-check` | the **archive checkout fails before any collection or forecasting runs** — the job dies at `Checkout data archive` / `Checkout price archive` |
 
 `CS2_DATA_REPO_TOKEN` must be able to read *and* force-push
 `RayanR000/cs2-oracle-data` (`aggregator-update.yml:225`, `price-forecast.yml:325`,
 `backtest-accuracy.yml:118`). `STEAM_API_KEY` and the `CSMARKETAPI_*` keys are optional;
-nothing in the daily pipeline reads them.
+nothing in the daily pipeline reads them. `SUPABASE_DATABASE_URL` is still set in the
+repository but nothing reads it since Postgres was retired in Phase 4
+(`changelog/2026-11-22-engine-deleted.md`).
+
+The Aggregator is dispatched nightly at 23:17 UTC by a Railway cron (project
+`cs2-oracle-trigger`, service `aggregator-trigger`, variable `GH_TOKEN` = a fine-grained PAT with
+Actions read/write on this repo). GitHub's own schedule stays as a backup; a `guard` job cancels
+it when a dispatch already ran (PR #151). **If nightly runs stop, check that PAT's expiry first.**
 
 ## Workflows
 
 | Workflow | Schedule | Purpose | Writes to |
 |----------|----------|---------|-----------|
-| `aggregator-update` | 23:00 UTC daily | Full item data collection from CSGOTrader (~11 source labels per day) | Parquet archive (`cs2-oracle-data` repo), `collection_runs` |
-| `price-forecast` | Chained off aggregator | ML price predictions (Monday sets `mode=full`) | `item_forecasts` + its Parquet mirror |
-| `backtest-accuracy` | Chained off forecast + 08:00 UTC Mon-Sat | Evaluate forecast accuracy, detect concept drift | `prediction_accuracy`, `forecast_outcomes`, `accuracy_alerts` |
+| `aggregator-update` | 23:17 UTC Railway dispatch (GitHub cron backup) | Full item data collection from CSGOTrader (~11 source labels per day) | Parquet archive (`cs2-oracle-data` repo), `ops/items.parquet` |
+| `price-forecast` | Chained off aggregator | ML price predictions (Monday sets `mode=full`) | `ops/item_forecasts/` partitions |
+| `backtest-accuracy` | Chained off forecast + 08:00 UTC Mon-Sat | Evaluate forecast accuracy, report concept drift | `ops/forecast_outcomes/` partitions, `ops/prediction_accuracy.parquet` |
 | `model-diagnostics` | Manual dispatch only (Sunday cron paused 2026-10-13) | Scores the served signal and replays serving — one matrix job per horizon, `--train-only`, measurement only; `workflow_dispatch` inputs carry the gated A/B arms (`climatology_scale`, `climatology_reactive`, `exceedance_scale`, `feature_native_nan`, …) | nothing (artifacts die with the runner) |
 | `forecast-freshness-check` | 12:00 UTC daily | Independent monitor: fails loudly when yesterday's forecast never landed | nothing |
-| `schema-drift-check` | On PR / push to `main` (paths-filtered) | Pre-merge gate: applies migrations to a throwaway Postgres and diffs against `Base.metadata` | nothing |
 | `lint` | On PR / push to `main` | `ruff`, `mypy`, import smoke test, fast test gate (`-n 4`) | nothing |
 | `archive-restore-day` | Manual dispatch only | One-off repair of a deleted archive day | `cs2-oracle-data` |
 
@@ -41,7 +46,10 @@ nothing in the daily pipeline reads them.
 `collectors.real_data_collector` that no longer exists), `event-correlation-analysis` and
 `ab-harness-batch` (paused since 2026-08-23 for Actions minutes), and the one-off
 `ops-partition-backfill` (applied 2026-10-12). Their scripts remain; git history keeps the
-YAML. Catalog growth goes through `collectors/new_item_discovery.py` in the Aggregator and the
+YAML. **Retired in Phase 4 (2026-11-22):** `ops-sync` (parity and sync deleted) and
+`schema-drift-check` (no migrations left to check).
+
+Catalog growth goes through `collectors/new_item_discovery.py` in the Aggregator and the
 CSMarketAPI backfill: keys reset monthly (1,000 calls each); 988 items were backfilled on
 2026-09-20 (see changelog), and 305 knives/gloves are checkpointed — resume with
 `--only-catalog` when the key resets.
@@ -56,11 +64,10 @@ repairable from hosted runners, and both served features already dropped. See
 ### Data flow
 
 ```
-23:00  Aggregator → prices → CSV → Parquet (cs2-oracle-data repo, force-pushed)
-        └─▶ Price Forecast (chained) → item_forecasts + Parquet mirror
-              └─▶ Backtest Accuracy (chained) → prediction_accuracy
-                                                  forecast_outcomes
-                                                  accuracy_alerts
+23:17  Aggregator → prices → CSV → Parquet (cs2-oracle-data repo, force-pushed)
+        └─▶ Price Forecast (chained) → ops/item_forecasts/YYYY-MM.parquet
+              └─▶ Backtest Accuracy (chained) → ops/forecast_outcomes/YYYY-MM.parquet
+                                                  ops/prediction_accuracy.parquet
 ```
 
 ### Load-bearing steps that can each fail a run
@@ -77,17 +84,16 @@ These three are easy to miss in a log and each one is a hard failure:
    workflow (`aggregator-update.yml:217`, `price-forecast.yml:316`,
    `backtest-accuracy.yml:109`). Each job checks out `cs2-oracle-data` into an ephemeral `archive/`, so
    without this step the run's Parquet writes are discarded at teardown. This is exactly
-   how `item_forecasts.parquet` froze at 2026-07-29 while Supabase kept advancing. It
+   how `item_forecasts.parquet` froze at 2026-07-29 while the then-live database kept advancing. It
    runs `if: always()` (except `train-only`) and force-pushes an orphan commit, so a red
    run can still have published. **In `price-forecast.yml` it is ordered before the
    freshness check on purpose** — reversed, the check would pass on state that does not
    survive the job.
 3. **`Verify forecasts were persisted`** (`price-forecast.yml:332-338`,
-   `scripts/check_forecast_freshness.py`) — fails the run unless *both* the DB and the
-   Parquet mirror carry a forecast for the expected date. The API reads the mirror first
-   and falls back to the DB, so a DB row without a mirror row serves nothing. A failure
-   here means the forecast step "succeeded" while persisting nothing; do not re-run
-   blindly, check which of the two stores is behind.
+   `scripts/check_forecast_freshness.py`) — fails the run unless the `ops/item_forecasts/`
+   partitions carry a forecast for the expected date. A failure here means the forecast step
+   "succeeded" while persisting nothing; do not re-run blindly, check whether the publish step
+   ran.
 
 ## How to check workflow status
 
@@ -112,11 +118,16 @@ For the data itself, check the newest `day` in `prices-YYYY-MM.parquet` on `cs2-
 
 ### Verify output-table freshness (do this instead of trusting a green run)
 
-```sql
-SELECT 'item_forecasts'      AS t, max(forecast_date)   AS latest, count(*) AS rows FROM item_forecasts
-UNION ALL SELECT 'prediction_accuracy', max(evaluation_date), count(*) FROM prediction_accuracy
-UNION ALL SELECT 'event_correlations',  max(created_at)::date, count(*) FROM event_correlations;
+From `backend/`, against a fresh checkout of the data repo (see below):
+
+```bash
+./venv/bin/python -c "
+import duckdb
+print(duckdb.sql(\"select 'item_forecasts' t, max(forecast_date) latest, count(*) n from '../price-archive/ops/item_forecasts/*.parquet' \
+union all select 'prediction_accuracy', max(evaluation_date), count(*) from '../price-archive/ops/prediction_accuracy.parquet'\"))"
 ```
+
+Or run `python scripts/check_forecast_freshness.py`, which is what the nightly gate runs.
 
 ### Check the Parquet archive
 
@@ -166,11 +177,13 @@ print(duckdb.sql(\"select max(day) latest_day, count(*) rows from '../price-arch
 
 Layout: `prices-YYYY-MM.parquet` monthly for the current year (yearly only for older
 years), plus `exchange-rates-YYYY.parquet`,
-`player-counts-YYYY.parquet`, and a whole `price-archive/ops/` operational layer
-(`item_forecasts`, `forecast_outcomes`, `prediction_accuracy`, `collection_runs`,
-`accuracy_alerts`, `events`, `event_impacts_denorm`, `supply_snapshots`). The API reads
-`ops/` Parquet **before** the DB, which is why a missing mirror write serves stale data
-even when Supabase is current.
+`player-counts-YYYY.parquet`, and the `price-archive/ops/` operational layer, which is the
+only store since Phase 4: monthly partitions `item_forecasts/`, `forecast_outcomes/`,
+`forecast_candidates/`, `forecast_candidate_outcomes/`, plus `items.parquet` and
+`prediction_accuracy.parquet`, read through `db/ops_store.py`. The single files
+`item_forecasts.parquet` / `forecast_outcomes.parquet` are old mirrors, short of the partitions;
+`collection_runs`, `accuracy_alerts`, `parity_runs`, `events` and `event_impacts_denorm` are
+frozen and no longer written.
 
 ## Expected patterns
 
@@ -201,12 +214,12 @@ even when Supabase is current.
   run. That is how 2026-07-18 came to hold an ablation arm's rows in place of production's — see
   `changelog/2026-08-11-the-da-gap-is-the-market-direction-of-five-dates.md`. The pre-F3 suffixes
   (`lgbm-v3-regime` / `-global-only`) are gone; only legacy rows carry them.
-- All tables (`item_forecasts`, `prediction_accuracy`, etc.) stay bounded by UPSERT
 
-### Hang protection: there is only one
+### Hang protection: job timeouts only
 
-**`timeout-minutes: 180` on the `price-forecast` job (`price-forecast.yml:46`) is the only
-hang protection that exists.** There are no code-level timeouts: no `TIMEOUT` constant in
+**Every job now carries a `timeout-minutes`** (180 on `price-forecast`, 60 on the Aggregator
+and Backtest Accuracy jobs; `grep timeout-minutes .github/workflows/*.yml`). There are no
+code-level timeouts: no `TIMEOUT` constant in
 `backend/models/`, and `study.optimize()` passes no `timeout=`. Training is fully
 sequential, so there is no ensemble or horizon-pool timeout either.
 
@@ -246,7 +259,8 @@ If the failing run's `headSha` predates your fix, push and re-run before investi
 ### Workflow didn't run
 
 - Check GitHub Actions status page
-- Verify `SUPABASE_DATABASE_URL` and `CS2_DATA_REPO_TOKEN` are set in repository secrets
+- Verify `CS2_DATA_REPO_TOKEN` is set in repository secrets and the Railway dispatch PAT has
+  not expired
 - Forecast/backtest chain off the upstream workflow — if upstream failed, downstream won't run
 
 ### Workflow failed
@@ -256,7 +270,6 @@ If the failing run's `headSha` predates your fix, push and re-run before investi
 3. Common issues:
    - **`Checkout data archive` / `Checkout price archive` fails** — `CS2_DATA_REPO_TOKEN`
      is missing or expired. Nothing downstream ran.
-   - **`alembic upgrade head` fails** — schema drift; run manually against Supabase
    - **CSGOTrader API down** — aggregator returns 0 prices; check upstream
    - **Disk space** — the Parquet steps can grow the checkout on the runner
    - **Out of memory** — the predict phase is chunked (`PREDICT_CHUNK_ITEMS`, default
@@ -291,10 +304,9 @@ empty but the model metadata is fresh, use `FORCE_RETRAIN=1` or `mode=train-only
 
 ### Data not saving
 
-- Verify `SUPABASE_DATABASE_URL` is correct
-- Check `alembic current` matches the latest migration (head is **0030**,
-  `migrations/versions/0030_forecast_and_outcome_read_indexes.py`)
-- Run `python scripts/run_task.py migrate` manually
+- Check that the run's `Publish updated archive (flat history)` step ran and pushed; without
+  it every Parquet write is discarded at teardown
+- Check the data repo's last commit message names the writer you expect (see above)
 
 ### Workflows without concurrency / failure notification
 
@@ -303,9 +315,8 @@ empty but the model metadata is fresh, use `FORCE_RETRAIN=1` or `mode=train-only
 | `backtest-accuracy` | ✅ absent | — |
 | `forecast-freshness-check` | ✅ absent | — |
 | `model-diagnostics` | ✅ absent | ✅ absent |
-| `schema-drift-check` | ✅ absent | ✅ absent |
 
-`schema-drift-check` and `model-diagnostics` are PR- or dispatch-only (the diagnostics cron
+`model-diagnostics` is dispatch-only (the diagnostics cron
 was paused 2026-10-13), so a missing notification there is not a monitoring hole: whoever
 dispatches the run reads it.
 
@@ -334,9 +345,6 @@ python scripts/forecast_prices.py --compare-regime
 
 # Backtest forecast accuracy
 python scripts/backtest_accuracy.py --type forecast
-
-# Event correlations (weekly job, run by hand)
-python scripts/run_task.py event_correlation
 ```
 
 Anything that touches the archive expects `price-archive/` to exist at the repo root — set it
@@ -358,7 +366,7 @@ silently restating history.
 | `--reresolve` | yes, whole cohort | **yes** | the estimator or the archive changed and history must be rebuilt |
 
 `--reresolve` is also the only path that deletes: outcomes whose forecast no
-longer resolves are removed from the DB *and* the Parquet mirror.
+longer resolves are removed from the partitions.
 
 **The unresolvable-rate gate.** If more than `MAX_UNRESOLVABLE_PCT` (10%) of the
 cohort cannot be resolved, the run raises instead of reporting a number over a
@@ -381,13 +389,10 @@ not code:
   of lag)` when it clamps. If that line shows a large lag, the aggregator is
   behind.
 
-**Rehearsing against SQLite.** `alembic upgrade` cannot replay from scratch on
-SQLite: revisions `0001`→`0025` contain Postgres-only `ALTER COLUMN ... TYPE`
-DDL. Use `alembic stamp 0025` on the snapshot first, then upgrade. Note that a
-rehearsal still rewrites `price-archive/ops/*.parquet`, which is shared — back
-those up first.
+**Local runs write the local `price-archive/ops/`.** Back it up before rehearsing a backtest
+locally, or point `db.parquet.OPS_DIR` at a scratch copy.
 
 Note: a bare `pytest` from `backend/` now collects cleanly — `scripts/test_social_signal.py`,
 the one-off analysis script that used to abort collection on a missing `thefuzz` import, has
-been deleted. **`pytest tests`** collects **2,427** tests as of 2026-09-15. Do not run the
+been deleted. **`pytest tests`** collects **~2,280** tests as of 2026-12-09. Do not run the
 full suite casually: it trains models.
