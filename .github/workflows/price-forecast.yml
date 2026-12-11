@@ -275,6 +275,19 @@ jobs:
               ;;
           esac
 
+      # Daily paper-trading accounts: six strategy accounts take one trading day each, read
+      # from the prices and forecasts this run just wrote, and append to
+      # price-archive/ops/paper_trading/. Placed before "Publish updated archive" so the push
+      # below carries it. continue-on-error: a failure here must never block the forecast.
+      # A day already stored is skipped, so a rerun is a no-op.
+      # docs/specs/2026-12-10-paper-trader-design.md
+      - name: Paper trading (daily accounts)
+        if: steps.mode.outputs.mode != 'train-only'
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: ./backend
+        run: python scripts/run_papertrade.py --archive-dir ../archive/price-archive
+
       # forecast_prices.py writes the item_forecasts Parquet mirror into the
       # ephemeral archive/ checkout, so without this step every CI run's mirror
       # write is discarded at teardown. That is why item_forecasts.parquet
