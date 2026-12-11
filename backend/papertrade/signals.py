@@ -7,6 +7,8 @@ from datetime import date, timedelta
 import pandas as pd
 
 MIN_PRICE = 1.0  # the >=$1 served cohort
+MAX_JUMP = 0.5  # a one-day move above this in the last JUMP_DAYS is a composite-price glitch, not a fillable move
+JUMP_DAYS = 5
 MIN_COVERAGE = 0.6  # share of the last 30 days with a price; the liquidity filter the width harnesses use
 FORECAST_HORIZON = 7
 
@@ -34,7 +36,8 @@ def build_signals(prices: pd.DataFrame, day: date, forecasts: pd.DataFrame | Non
     sig = pd.DataFrame({"mid": mid})
     sig["ret3"] = mid / back.reindex(mid.index) - 1
     sig["cov30"] = cov30.reindex(mid.index)
-    sig["eligible"] = (sig["mid"] >= MIN_PRICE) & (sig["cov30"] >= MIN_COVERAGE)
+    jump = wide.pct_change(fill_method=None).abs().iloc[-JUMP_DAYS:].max().reindex(mid.index)
+    sig["eligible"] = (sig["mid"] >= MIN_PRICE) & (sig["cov30"] >= MIN_COVERAGE) & ~(jump > MAX_JUMP)
     sig.index.name = "item"
     if forecasts is not None:
         f = forecasts[

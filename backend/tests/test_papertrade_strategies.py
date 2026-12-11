@@ -46,6 +46,15 @@ def test_eligibility_floor():
     assert bool(sig.loc["thin", "eligible"]) is False
 
 
+def test_recent_price_jump_makes_item_ineligible():
+    jumpy = [10.0] * 36 + [10.0, 10.0, 16.0, 16.0]  # +60% one-day print inside the last 5 days
+    old_jump = [10.0] * 20 + [16.0] * 20  # the jump is 20 days old: fine
+    sig = build_signals(_prices({"jumpy": jumpy, "old": old_jump, "calm": _flat()}), DAY, None)
+    assert bool(sig.loc["jumpy", "eligible"]) is False
+    assert bool(sig.loc["old", "eligible"]) is True
+    assert bool(sig.loc["calm", "eligible"]) is True
+
+
 def test_ret3_and_mid():
     p = _prices({"a": [10.0] * 36 + [10.0, 9.0, 9.0, 8.0]})
     sig = build_signals(p, DAY, None)
