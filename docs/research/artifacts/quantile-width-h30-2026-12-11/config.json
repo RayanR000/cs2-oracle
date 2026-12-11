@@ -1,0 +1,46 @@
+{
+  "cal_rows": 25342,
+  "config": {
+    "cal_end": "2026-11-10",
+    "cal_resolved_by": "2026-12-11",
+    "cal_start": "2026-10-11",
+    "fit_end": "2026-10-10",
+    "fit_resolved_by": "2026-11-11",
+    "fit_start": "2026-08-20",
+    "window_dates": "20",
+    "window_start": "2026-11-11"
+  },
+  "features": [
+    "h",
+    "logb",
+    "tier",
+    "hw",
+    "bm",
+    "wedge",
+    "t_az",
+    "t_miss"
+  ],
+  "fit_rows": 33366,
+  "k": {
+    "30": 1.2824378883761807
+  },
+  "lgb_params": {
+    "colsample_bytree": 0.8,
+    "learning_rate": 0.05,
+    "min_child_samples": 500,
+    "n_estimators": 300,
+    "num_leaves": 15,
+    "random_state": 20261209,
+    "subsample": 0.8,
+    "subsample_freq": 1,
+    "verbose": -1
+  },
+  "multiplier": {
+    "30:1": 0.7368421052631574,
+    "30:2": 0.698549556809025,
+    "30:3": 0.6988271733351824
+  },
+  "multiplier_pooled": {
+    "30": 0.7230207097830221
+  }
+}
