@@ -68,6 +68,8 @@ none of them votes as a price.
 
 **Added 2026-12-11:** `steam-listings-YYYY-MM.parquet` (`item_slug, day, source='tastyrock_steam', steam_lowest_ask, steam_listings, feed_updated_at, collected_at`), written nightly by `collectors/steam_listings.py` from TastyRock's keyless prices endpoint: Steam active sell-listing counts and lowest ask, ~28k items/day, asks only, forward-only, no history. An item with no active listings is absent, not zero. Nothing reads it yet.
 
+**Added 2026-12-10:** `ops/paper_trading/` (`equity`, `trades`, `orders`, `positions` monthly partitions, `accounts.parquet`), written nightly by `scripts/run_papertrade.py` for six paper-trading strategy accounts; see `docs/changelog/2026-12-10-paper-trader.md`. No price data is read from it.
+
 ### `ops/` mirrors
 
 | Table | Rows | Size | Date range | Mirror mtime |
