@@ -18,6 +18,7 @@ Tables (key; month column):
 from __future__ import annotations
 
 import os
+import warnings
 from datetime import date
 from pathlib import Path
 
@@ -68,6 +69,14 @@ def _write(path: Path, frame: pd.DataFrame) -> None:
     os.replace(tmp, path)
 
 
+def _concat(*frames: pd.DataFrame) -> pd.DataFrame:
+    # pandas warns when a frame has an all-NA column (limit / expires on market orders); the
+    # result dtype it warns about is the one we want, so silence only that message.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        return pd.concat(frames, ignore_index=True)
+
+
 def _merge(out_dir: Path, table: str, frame: pd.DataFrame, *, keep: str = "last") -> int:
     """Upsert `frame` into the table's month files; returns the rows written for the call."""
     if frame.empty:
@@ -75,15 +84,19 @@ def _merge(out_dir: Path, table: str, frame: pd.DataFrame, *, keep: str = "last"
     frame = frame[COLUMNS[table]]
     if table == "accounts":
         path = _dir(out_dir) / "accounts.parquet"
-        old = pd.read_parquet(path) if path.exists() else frame.iloc[0:0]
-        merged = pd.concat([old, frame], ignore_index=True).drop_duplicates(KEYS[table], keep="first")
+        merged = frame
+        if path.exists():
+            merged = _concat(pd.read_parquet(path), frame)
+        merged = merged.drop_duplicates(KEYS[table], keep="first")
         _write(path, merged.reset_index(drop=True))
         return len(frame)
     months = pd.to_datetime(frame[_MONTH_COL[table]]).dt.strftime("%Y-%m")
     for month, part in frame.groupby(months):
         path = _dir(out_dir) / f"{table}-{month}.parquet"
-        old = pd.read_parquet(path) if path.exists() else part.iloc[0:0]
-        merged = pd.concat([old, part], ignore_index=True).drop_duplicates(KEYS[table], keep=keep)
+        merged = part
+        if path.exists():
+            merged = _concat(pd.read_parquet(path), part)
+        merged = merged.drop_duplicates(KEYS[table], keep=keep)
         _write(path, merged.reset_index(drop=True))
     return len(frame)
 
