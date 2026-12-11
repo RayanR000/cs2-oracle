@@ -23,7 +23,7 @@ def test_manifest_present_after_save(tmp_path):
     assert set(meta["components"]) == {"centre", "interval", "anomaly", "exceedance", "ranking", "direction"}
     assert meta["components"]["centre"] == {"gbm_q50": f.MODEL_ARTIFACT_VERSION}
     assert meta["components"]["direction"] == {}
-    assert meta["centre_champions"] == {"3": "gbm_q50", "7": "gbm_q50", "14": "gbm_q50", "30": "gbm_q50"}
+    assert meta["centre_champions"] == {"3": "last_price", "7": "gbm_q50", "14": "gbm_q50", "30": "gbm_q50"}
 
 
 def test_manifest_reflects_trained_heads(tmp_path):

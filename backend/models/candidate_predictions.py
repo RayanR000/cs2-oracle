@@ -30,7 +30,7 @@ from models.forecast_assembly import assemble_interval, percentage_offsets
 # Inlined from the deleted models/centre_policy.py (centre lambda=0, module dead).
 HORIZONS = (3, 7, 14, 30)
 REGISTERED_CENTRES = frozenset({"gbm_q50", "last_price"})
-CENTRE_CHAMPIONS = {3: "gbm_q50", 7: "gbm_q50", 14: "gbm_q50", 30: "gbm_q50"}
+CENTRE_CHAMPIONS = {3: "last_price", 7: "gbm_q50", 14: "gbm_q50", 30: "gbm_q50"}
 
 
 def _validate_centre_policy() -> None:
