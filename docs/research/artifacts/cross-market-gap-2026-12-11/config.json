@@ -1,0 +1,22 @@
+{
+  "beta": {
+    "14": 0.19524967050565,
+    "7": 0.17046665026370042
+  },
+  "config": {
+    "fit_end": "2026-11-26",
+    "fit_resolved_by": "2026-12-11",
+    "fit_start": "2026-08-07",
+    "window_dates": "20",
+    "window_start": "2026-12-04"
+  },
+  "fit_rows": {
+    "14": 80871,
+    "7": 80055
+  },
+  "sources": [
+    "market_csgo",
+    "waxpeer",
+    "lis_skins"
+  ]
+}
