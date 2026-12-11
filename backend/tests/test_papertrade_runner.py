@@ -97,3 +97,11 @@ def test_collect_returns_nonzero_counts_on_normal_day(tmp_path, monkeypatch):
     assert counts["paper_equity_rows"] == 6
     again = runner.collect(tmp_path, START + timedelta(days=45))
     assert again["paper_equity_rows"] == 6  # a rerun reports the stored day, not zero
+
+
+def test_collect_defaults_to_latest_price_date_not_today(tmp_path, monkeypatch):
+    p = _flat_prices(days=70)  # last price: START + 69 days, far from any "today"
+    monkeypatch.setattr(runner, "load_inputs", lambda archive_dir, day, first=None: (p, None))
+    runner.collect(tmp_path)
+    eq = read_table(tmp_path / "ops", "equity")
+    assert pd.to_datetime(eq["day"]).max().date() == START + timedelta(days=69)

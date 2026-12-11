@@ -163,13 +163,20 @@ def load_inputs(archive_dir: Path, day: date, first: date | None = None) -> tupl
 
 
 def collect(archive_dir: Path, day: date | None = None) -> dict[str, int]:
-    """Nightly entry: advance every account through `day` (default: today UTC) and write the ledger."""
-    day = day or date.today()
+    """Nightly entry: advance every account through `day` and write the ledger.
+
+    Without `day`, the target is the newest price date the archive holds (capped at today), not
+    today's date: a run that crosses midnight UTC would otherwise trade a day with no prices.
+    Days between the last stored day and the target are caught up in order.
+    """
     out_dir = archive_dir / "ops"
     start = last_day(out_dir)
-    days = [day] if start is None else [start + timedelta(days=i) for i in range(1, (day - start).days + 1)] or [day]
-    prices, forecasts = load_inputs(archive_dir, day, first=days[0])
-    counts = advance(out_dir, days, prices, forecasts)
+    probe = day or date.today()
+    prices, forecasts = load_inputs(archive_dir, probe, first=start or probe)
+    if day is None:
+        day = min(pd.to_datetime(prices["date"]).max().date(), probe)
+    days = [day] if start is None else [start + timedelta(days=i) for i in range(1, (day - start).days + 1)]
+    counts = advance(out_dir, days or [day], prices, forecasts)
     logger.info("paper trading through %s: %s", day, counts)
     return counts
 
