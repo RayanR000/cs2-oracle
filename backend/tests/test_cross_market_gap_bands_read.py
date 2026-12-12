@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from scripts import cross_market_gap_bands_read as gb
 from scripts import cross_market_gap_read as cg
+
 from tests.test_cross_market_gap_read import CFG
 
 PRICES = {"cheap": 3.0, "mid": 10.0, "dear": 40.0}

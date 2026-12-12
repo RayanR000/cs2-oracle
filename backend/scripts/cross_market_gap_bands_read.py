@@ -20,7 +20,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from scripts import cross_market_gap_read as cg  # noqa: E402
+from scripts import cross_market_gap_read as cg
 
 CHEAP_MAX = 5.0  # base_price < 5
 DEAR_MIN = 25.0  # base_price >= 25
