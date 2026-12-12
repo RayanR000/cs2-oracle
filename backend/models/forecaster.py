@@ -1299,10 +1299,6 @@ class ItemForecaster:
         return os.environ.get("SIGMA_EXPONENT") == "1"
 
     @staticmethod
-    def ranking_head_enabled() -> bool:
-        return RANKING_HEAD_ENABLED
-
-    @staticmethod
     def _centre_objective_params(horizon: int, quantile: float) -> dict:
         """The centre booster's loss at `horizon`, from `CENTRE_OBJECTIVE_MAP`.
 
@@ -1406,11 +1402,6 @@ class ItemForecaster:
         band input. Set ANOMALY_GBM=1.
         """
         return os.environ.get("ANOMALY_GBM", "1") == "1"
-
-    def _anomaly_gbm_served(self) -> bool:
-        if self._artifact_anomaly_gbm is not None:
-            return self._artifact_anomaly_gbm
-        return self.anomaly_gbm_enabled()
 
     def _climatology_scale_served(self) -> bool:
         """Whether predict() serves the climatology scale, following the artifact.
@@ -6397,15 +6388,6 @@ class ItemForecaster:
         return np.where(r > thr, 2, np.where(r < -thr, 0, 1)).astype(int)
 
     @staticmethod
-    def _demean_returns(returns, factor) -> np.ndarray:
-        """Subtract the market factor from % returns."""
-        r = np.asarray(returns, dtype=float)
-        if factor is None:
-            return r.copy()
-        m = np.asarray(factor, dtype=float)
-        return r - np.nan_to_num(m, nan=0.0)
-
-    @staticmethod
     def _has_date_coverage(forecast_dates) -> bool:
         """True when distinct non-null forecast dates reach MIN_HEADLINE_DATES."""
         distinct = {d for d in forecast_dates if d is not None and not pd.isna(d)}
@@ -9052,12 +9034,6 @@ class ItemForecaster:
                         if cf and cf.get("confidence") == "high":
                             cf["confidence"] = "low"
         return result_df
-
-    def predict_single(self, item_id: int) -> dict[str, Any]:
-        results = self.predict(item_ids=[item_id])
-        if results.empty:
-            return {}
-        return results.iloc[0].to_dict()
 
     @staticmethod
     def _predict_ensemble_safe(ensemble, X) -> list:

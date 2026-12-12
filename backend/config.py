@@ -65,9 +65,5 @@ class Settings(BaseSettings):
         extra="allow",
     )
 
-    def is_production(self) -> bool:
-        """Return True when the app should avoid demo bootstrap behavior."""
-        return self.environment.lower() in {"production", "prod"}
-
 
 settings = Settings()

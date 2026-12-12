@@ -21,7 +21,6 @@ import json
 import logging
 import math
 import os
-import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -461,60 +460,6 @@ def _atomic_write(path: Path, df: pd.DataFrame):
 # ---------------------------------------------------------------------------
 # DuckDB connection context — for ad-hoc queries in API routes
 # ---------------------------------------------------------------------------
-
-
-class ParquetQuery:
-    """Wraps a DuckDB connection that reads from an ops table.
-
-    Usage::
-
-        with ParquetQuery("events") as con:
-            df = con.sql("SELECT * FROM events WHERE type = 'major'").fetchdf()
-    """
-
-    def __init__(self, table: str):
-        self._table = table
-        self._con: duckdb.DuckDBPyConnection | None = None
-        self._path: Path | None = None
-
-    def __enter__(self):
-        if not re.match(r"^[a-z_][a-z0-9_]*$", self._table):
-            raise ValueError(f"Invalid table name: {self._table!r}")
-        path = _table_path(self._table)
-        if not path.exists():
-            self._path = None
-            return self
-        self._path = path
-        self._con = duckdb.connect()
-        self._con.sql(f"CREATE VIEW {self._table} AS SELECT * FROM read_parquet('{path}')")
-        return self
-
-    def __exit__(self, *args):
-        if self._con:
-            self._con.close()
-
-    @property
-    def con(self):
-        if self._con is None:
-            msg = f"Table '{self._table}' not found at {self._path}"
-            raise FileNotFoundError(msg)
-        return self._con
-
-    def df(self) -> pd.DataFrame:
-        if self._con is None:
-            return pd.DataFrame()
-        return self._con.sql(f"SELECT * FROM {self._table}").fetchdf()
-
-    def query(self, sql: str, params: dict | None = None) -> pd.DataFrame:
-        if self._con is None:
-            return pd.DataFrame()
-        return self._con.sql(sql, params=params if params else {}).fetchdf()
-
-    def scalar(self, sql: str, params: dict | None = None):
-        if self._con is None:
-            return None
-        r = self._con.sql(sql, params=params if params else {}).fetchone()
-        return r[0] if r else None
 
 
 def delete_table(table: str, key_filters: dict[str, Any]):
