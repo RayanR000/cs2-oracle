@@ -502,25 +502,6 @@ class ItemForecaster:
     # median-filled to zero (the hazard _skipped_feature_groups documents).
     TIER_LEAD_GROUP = "tier_lead"
     TIER_LEAD_FEATURES = ("tier_lead_return_1d",)
-    # Columns the within-date rank transform must not touch, because something
-    # other than a booster reads their VALUES.
-    #
-    # `price_tier` is the whole set and it cost a void A/B arm to find. It is a
-    # feature column, so a transform over feature_cols catches it -- but it is
-    # also the cohort gate: _cv_evaluate_horizon does
-    # `val_df["price_tier"] >= HEADLINE_MIN_TIER` (:6514, :6537) to select the
-    # >=$1 rows, and _fit_direction_classifier takes it as `tier_train` (:4490,
-    # :6490). Ranked into [-1, 1] the mid-rank maximum is 1 - 1/n, so the mask
-    # matches NOTHING: run 31424689196 returned mean_rank_ic,
-    # mean_naive_rank_ic and mean_classifier_acc_ge1 all None while
-    # mean_dir_acc and edge_vs_constant_call -- which are pooled over every tier
-    # -- populated and looked 3-5pp BETTER at all four horizons. A green run
-    # publishing the penny metric as if it were the served one.
-    #
-    # It is also the wrong transform for the column on its own terms: price_tier
-    # is a bounded categorical, deliberately kept as one (see the pruning note
-    # at :477).
-    RANK_TRANSFORM_EXCLUDED = frozenset({"price_tier"})
     # Features computed but withheld from training. These are price technicals by
     # name, so the allowlist above would otherwise pull them straight into prod.
     # Volatility-asymmetry and oscillator-divergence primitives (2026-07-26) are
@@ -954,13 +935,12 @@ class ItemForecaster:
         self.confidence_thresholds: dict[int, dict[str, float]] = {}
         self.feature_medians: pd.Series = pd.Series(dtype=np.float64)
         # What the LOADED artifact was trained with, or None when nothing has
-        # been loaded. Read on the predict path via _tier_lead_served /
-        # _cross_sectional_rank_served so serving follows the artifact rather
+        # been loaded. Read on the predict path via _tier_lead_served so
+        # serving follows the artifact rather
         # than whatever the environment happens to hold; training reads the
         # environment directly. None, not False, so "absent from an older
         # meta.json" is distinguishable from "trained with it off".
         self._artifact_tier_lead: bool | None = None
-        self._artifact_xs_rank: bool | None = None
         # Whether the artifact was TRAINED leaving NaN features unfilled for
         # LightGBM's native handling, instead of median-imputing them. Serving
         # must follow the artifact: a model trained on imputed frames learned no
@@ -979,22 +959,11 @@ class ItemForecaster:
         # artifact written before the key existed.
         self._artifact_climatology_shrink_k: int | None = None
         self._artifact_anomaly_gbm: bool | None = None
-        # The median-price floor the artifact was TRAINED under. Load-bearing
-        # only when the rank transform is on, and then it is load-bearing
-        # absolutely: the transform's output depends on which items are in the
-        # cross-section, and training's is the >= $1 cohort while predict's
-        # frame is every backfilled item. See _reference_cohort_mask.
+        # The median-price floor the artifact was TRAINED under.
         self._artifact_min_median_price: float | None = None
-        self._artifact_cohort_items: int | None = None
         # Set by train() so save_models can record what the frame was built
         # under. Not read on the predict path -- that reads the artifact.
         self._train_min_median_price: float | None = None
-        self._train_cohort_items: int | None = None
-        # Which columns the date-constant skip removed at training. None means
-        # "the artifact does not say"; [] means "nothing was skipped", and the
-        # two are not the same -- see the predict guard.
-        self._artifact_xs_rank_skipped: list[str] | None = None
-        self._train_xs_rank_skipped: list[str] | None = None
         # Conformal calibration per horizon. NOTE: the meaning changed with the
         # minimal model — q_hat is now a DIMENSIONLESS multiplier of the
         # per-item sigma, not a percentage-point addend. Applied as:
@@ -2760,27 +2729,6 @@ class ItemForecaster:
         """
         return os.environ.get("TIER_LEAD_FEATURE") == "1"
 
-    @staticmethod
-    def cross_sectional_rank_enabled() -> bool:
-        """Whether features are rank-transformed within each forecast date.
-
-        Off by default. `2 * (rank(pct=True) - 0.5)` per date, i.e. Gu, Kelly &
-        Xiu's footnote-29 transform. The features here are scale-free *per item*
-        (pinned by tests/test_scale_free_features.py), which is not the same as
-        cross-sectionally normalised: every column stays loaded on the common
-        market factor on every date, which is the diagnosed mechanism behind both
-        "DA is dominated by the forecast date" and the market-relative label
-        refutation.
-
-        This is NOT that refuted experiment.
-        docs/changelog/2026-08-06-market-relative-labels-refuted.md changed the
-        **label** and left a pointwise loss fighting a noisy residual; this
-        changes the **features** and leaves the label alone.
-
-        Set CROSS_SECTIONAL_RANK=1.
-        """
-        return os.environ.get("CROSS_SECTIONAL_RANK") == "1"
-
     def _tier_lead_served(self) -> bool:
         """Whether the loaded artifact was trained with the tier-lead feature.
 
@@ -2799,17 +2747,6 @@ class ItemForecaster:
         if self._artifact_tier_lead is not None:
             return self._artifact_tier_lead
         return self.tier_lead_enabled()
-
-    def _cross_sectional_rank_served(self) -> bool:
-        """Whether the loaded artifact was trained on rank-transformed features.
-
-        Same artifact-over-environment rule as _tier_lead_served, and it matters
-        more here: serving raw feature values to a booster fitted on within-date
-        ranks is not a degradation, it is a different input space.
-        """
-        if self._artifact_xs_rank is not None:
-            return self._artifact_xs_rank
-        return self.cross_sectional_rank_enabled()
 
     @staticmethod
     def feature_native_nan_enabled() -> bool:
@@ -3335,210 +3272,6 @@ class ItemForecaster:
         logger.info("Adding tier lead-lag feature...")
         lagged = self._tier_lead_from_partials([self._accumulate_tier_partials(df)])
         return self._apply_tier_lead(df, lagged)
-
-    # ------------------------------------------------------------------
-    # Cross-sectional rank transform (gated by cross_sectional_rank_enabled)
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _apply_cross_sectional_ranks(
-        df: pd.DataFrame,
-        cols: list[str],
-        reference_mask: pd.Series | None = None,
-        skip_cols: list[str] | None = None,
-        skipped_out: list[str] | None = None,
-    ) -> pd.DataFrame:
-        """Map each column in *cols* to its centred within-date percentile.
-
-        **`reference_mask` is what makes the served frame comparable to the
-        trained one, and it is not optional on the predict path.** Training
-        applies the median-price floor before this runs, so the booster is
-        fitted on percentiles within the **916-item >= $1 cohort**; `predict`'s
-        frame is every backfilled item with 14 days of history, **5,536 of
-        them, ~72% sub-$1**. Ranking that pooled frame would feed the booster a
-        column it never saw, in range and without an error. Pass the cohort as
-        `reference_mask` and every row -- cohort or not -- is positioned in the
-        cohort's distribution instead. Cohort rows then receive exactly the
-        number training computed; out-of-cohort rows are placed by
-        interpolation and pin to +/-1 outside the cohort's range, which is the
-        honest answer for an item outside the fitted support.
-
-        `None` means "every row is in the cohort", which is the training path.
-
-        **`skip_cols` is the same argument for the date-constant skip.** Pass
-        the set training recorded and serving reproduces its decision; leave it
-        `None` and the skip is re-derived from the frame in hand, which is how
-        the served frame came to rank 31 columns against training's 32.
-        `skipped_out`, if given, receives whatever was skipped -- that is how
-        training learns what to record.
-
-        Range [-1, 1], NaN preserved (pandas' rank skips NaN, so a missing
-        characteristic stays missing and is median-filled downstream -- which now
-        resolves to the *cross-sectional* median by construction rather than to
-        the persisted feature_medians, removing the calendar-gap lag-fill
-        artifact as a side effect).
-
-        **This deliberately deviates from the formula C1 specifies.** Track C1
-        (docs/research/2026-08-09-next-steps.md) writes it as
-        `2 * (rank(pct=True) - 0.5)`, but pandas' `pct=True` divides by n, so
-        that maps the top item to exactly +1.0 and the bottom to `-1 + 2/n`. The
-        cross-section width varies by date here -- items enter and exit, which is
-        the same fact that makes `lambdarank_norm` matter -- so an endpoint that
-        moves with n injects a date-varying artifact into the one transform whose
-        entire purpose is removing date effects. The mid-rank form
-        `(rank - 0.5) / n` is symmetric at every n and has no mass at the
-        endpoints. At n ~ 900 the difference is ~0.1%; it is fixed here because
-        it is free to fix, not because it was going to dominate.
-
-        **Date-constant columns are skipped, and skipping them is required, not
-        an optimisation.** Ranking a column that is identical across the
-        cross-section yields all-ties -> pct 0.5 everywhere -> exactly 0 after
-        centring, i.e. the transform would silently delete the column. Nothing in
-        the current allowlist is date-constant, but `tier_lead_return_1d`'s
-        upstream index is, and a date-level feature added later would be erased
-        without a word.
-        """
-        if not cols:
-            return df
-        excluded = sorted(set(cols) & ItemForecaster.RANK_TRANSFORM_EXCLUDED)
-        if excluded:
-            logger.info(
-                f"  cross-sectional rank: NOT transforming {excluded} — "
-                f"read as a gate, not only as a feature (RANK_TRANSFORM_EXCLUDED)"
-            )
-        present = [c for c in cols if c in df.columns and c not in ItemForecaster.RANK_TRANSFORM_EXCLUDED]
-        if not present:
-            return df
-
-        if reference_mask is None:
-            ref = df
-        else:
-            ref = df[np.asarray(reference_mask, dtype=bool)]
-            if ref.empty:
-                raise ValueError(
-                    "cross-sectional rank: the reference cohort is empty, so "
-                    "there is no distribution to rank against. Ranking the "
-                    "whole frame instead would hand the booster percentiles "
-                    "from a population it was never fitted on."
-                )
-
-        grouped = ref.groupby("date")
-        skipped = []
-        follow = None if skip_cols is None else set(skip_cols)
-        for col in present:
-            if follow is not None:
-                # Serving: obey the artifact. Re-deriving here is what made the
-                # served frame disagree with the fitted one -- 32/32 columns
-                # ranked at training against 31/32 at serving, because
-                # macd_missing is date-constant on the predict frame only. A
-                # column training ranked must be ranked now even if it is
-                # constant today (all-ties -> exactly 0.0, which is what
-                # training produced on ITS constant dates), and a column
-                # training skipped must stay raw even if it varies today.
-                if col in follow:
-                    skipped.append(col)
-                    continue
-            else:
-                # nunique over the whole frame would be O(rows); a per-date std
-                # of 0 on every date is the property that matters and
-                # transform() is one pass. Constant-within-date includes the
-                # all-NaN case, where std is NaN and the column carries nothing
-                # anyway.
-                within_date_spread = grouped[col].transform("std")
-                if not (within_date_spread.fillna(0) > 0).any():
-                    skipped.append(col)
-                    continue
-            # Mid-rank, not rank(pct=True) — see the docstring. `count` excludes
-            # NaN, matching rank()'s own treatment, so an item-day missing this
-            # characteristic does not inflate the denominator for the rest.
-            n = grouped[col].transform("count")
-            ranked = 2.0 * ((grouped[col].rank() - 0.5) / n - 0.5)
-            if ref is df:
-                df[col] = ranked
-            else:
-                df[col] = ItemForecaster._place_in_reference(df, ref, col, ranked)
-
-        if skipped:
-            logger.info(
-                f"  cross-sectional rank: skipped {len(skipped)} date-constant "
-                f"column(s) {skipped} — ranking them would zero them out"
-            )
-        logger.info(
-            f"  cross-sectional rank transform applied to {len(present) - len(skipped)}/{len(present)} features"
-        )
-        if skipped_out is not None:
-            skipped_out.extend(skipped)
-        return df
-
-    @staticmethod
-    def _place_in_reference(df: pd.DataFrame, ref: pd.DataFrame, col: str, ranked: pd.Series) -> pd.Series:
-        """Cohort rows keep *ranked*; the rest get their position within it.
-
-        Two-sided `searchsorted` so a value tying with k cohort values lands at
-        the middle of their block rather than at either edge -- the same
-        mid-rank convention the cohort rows themselves get, so the two are on
-        one scale. A value below the whole cohort maps to -1 and one above it to
-        +1: the booster has no fitted support out there and the endpoint says so
-        rather than pretending to interpolate.
-        """
-        out = pd.Series(np.nan, index=df.index, dtype="float64")
-        out.loc[ranked.index] = ranked.to_numpy()
-
-        outside = df.index.difference(ref.index)
-        if len(outside) == 0:
-            return out
-
-        others = df.loc[outside, ["date", col]]
-        for dt, block in others.groupby("date", sort=False):
-            ref_vals = ref.loc[ref["date"] == dt, col].dropna().to_numpy()
-            if ref_vals.size == 0:
-                # No cohort observation of this characteristic on this date, so
-                # there is no distribution to place anything in. NaN, which the
-                # median fill downstream resolves -- unlike a 0.0, which would
-                # read as "exactly median" and be indistinguishable from a real
-                # mid-ranked value.
-                continue
-            ref_vals.sort()
-            values = block[col].to_numpy(dtype="float64")
-            known = ~np.isnan(values)
-            lo = np.searchsorted(ref_vals, values[known], side="left")
-            hi = np.searchsorted(ref_vals, values[known], side="right")
-            pct = ((lo + hi) / 2.0) / ref_vals.size
-            placed = np.full(values.shape, np.nan)
-            placed[known] = 2.0 * (pct - 0.5)
-            out.loc[block.index] = placed
-        return out
-
-    def _reference_cohort_mask(self, df: pd.DataFrame) -> pd.Series:
-        """Rows belonging to the cohort the loaded artifact was trained on.
-
-        By **item median over the frame**, which is `_filter_by_median_price`'s
-        statistic. A row-wise price test would be a different cohort: one spike
-        would promote a penny item for a single date, and that date's
-        percentiles would then be computed over a population training never
-        used.
-
-        ⚠️ **The statistic matches; the SUPPORT does not.** Training takes the
-        median over `build_training_data`'s 1460-day window. This frame is the
-        predict frame -- fetched at `PREDICT_FETCH_DAYS` (730) and already cut to
-        `PREDICT_TAIL_ITEM_DAYS` (240 observed item-days) by the time this runs.
-        Same rule, ~6x different support, so the two cohorts are not identical
-        sets. Measured 2026-08-13 at six anchors: **0.7-0.9% disagreement**
-        (Jaccard 0.991-0.993), and **directional** -- serving admits 140-173
-        items training excludes against 30-33 the other way, because a shorter
-        recent window catches items that have risen through the floor lately.
-        Too small to have been C1's CV->serving gap, which is what it was
-        measured to test, but it is the term that would grow in a rising market
-        and nothing tracks it. The >25% guard in `predict` is a frame-sanity
-        check and would not see this.
-        `docs/changelog/2026-08-13-cohort-geometry-is-not-c1s-gap.md`.
-        """
-        floor = self._artifact_min_median_price
-        if not floor:
-            return pd.Series(True, index=df.index)
-        item_median = df.groupby("item_id")["price"].median()
-        keep = set(item_median[item_median >= floor].index)
-        return df["item_id"].isin(keep)
 
     def _add_cross_sectional_features(self, df: pd.DataFrame) -> pd.DataFrame:
         """Add market-level and category-level context features."""
@@ -5102,22 +4835,6 @@ class ItemForecaster:
         self._reduce_feature_cols(df)
         self._base_feature_cols = list(self.feature_cols)
 
-        # After the allowlist and the prune, so the transform runs over the ~33
-        # surviving columns rather than all 123. Two consequences worth stating:
-        # the >0.95 correlation prune therefore decides on RAW values, and
-        # feature_medians (computed later, at :4034) is the median of the
-        # TRANSFORMED column -- which is what serving needs, since the booster is
-        # fitted on ranks.
-        if self.cross_sectional_rank_enabled():
-            skipped: list[str] = []
-            df = self._apply_cross_sectional_ranks(df, self.feature_cols, skipped_out=skipped)
-            # Recorded, and mirrored onto the artifact fields for the same
-            # reason as the cohort floor: after training, this process IS the
-            # artifact, and predict has to follow this run's decision rather
-            # than whatever load_models() read beforehand.
-            self._train_xs_rank_skipped = skipped
-            self._artifact_xs_rank_skipped = skipped
-
         # Downcast features to float32 to halve feature matrix memory
         for col in self.feature_cols:
             if col in df.columns and df[col].dtype == np.float64:
@@ -5510,18 +5227,13 @@ class ItemForecaster:
                 universe="train",
             )
 
-            # Recorded into the artifact because the rank transform's output is a
-            # function of WHICH items are in the cross-section, and predict's frame
-            # is not this one. See _reference_cohort_mask.
+            # Recorded into the artifact so the replay can report the floor the
+            # model was trained under.
             self._train_min_median_price = min_median_price
-            self._train_cohort_items = int(df["item_id"].nunique())
-            # After training, the in-memory model IS the artifact, so the predict
-            # path's cohort lookup has to see this run's floor rather than the one
-            # belonging to whatever was loaded from cache beforehand. Without this,
-            # train-then-predict in one process reads a stale (or absent) floor and
-            # either refuses to serve or ranks against the wrong cohort.
+            # After training, the in-memory model IS the artifact, so a
+            # train-then-predict in one process must see this run's floor rather
+            # than the one belonging to whatever was loaded from cache.
             self._artifact_min_median_price = min_median_price
-            self._artifact_cohort_items = self._train_cohort_items
 
             self.horizon_feature_cols = {}
 
@@ -7824,6 +7536,13 @@ class ItemForecaster:
             # Same version, but an artifact trained with the (since removed)
             # ByMykel metadata columns needs a feature matrix this code can no
             # longer build, so the version alone cannot catch it.
+            if bool(meta.get("cross_sectional_rank", False)):
+                raise IncompatibleModelArtifact(
+                    "saved model artifact was trained on within-date rank-"
+                    "transformed features (CROSS_SECTIONAL_RANK=1), which this "
+                    "code no longer applies, so serving it would feed the "
+                    "booster raw values from a different input space. Retrain."
+                )
             if bool(meta.get("bymykel_metadata", False)):
                 raise IncompatibleModelArtifact(
                     "saved model artifact was trained with the ByMykel metadata "
@@ -8785,55 +8504,6 @@ class ItemForecaster:
                 f"built with TIER_LEAD_FEATURE off; delete it (or set "
                 f"ENGINEERED_CACHE=0) and re-run rather than serving a "
                 f"median-filled constant."
-            )
-
-        # Over the concatenated frame, so the within-date cross-section is every
-        # eligible item -- not the chunk. The chunked path returns per-item tails
-        # of PREDICT_TAIL_ROWS, which still holds every item at the latest date,
-        # and the latest date is the only one predict reads (`groupby.last()`
-        # below).
-        #
-        # But NOT over every eligible item as the ranking POPULATION: training
-        # ranks the >= $1 cohort (916 items of 5,536 on the 2026-08-10 frame)
-        # and this frame is unfiltered, so the cohort goes in as the reference
-        # and the rest are placed within it. Ranking the pooled frame was the
-        # defect recorded in
-        # docs/changelog/2026-08-10-instrument-panel-first-read.md.
-        if self._cross_sectional_rank_served():
-            if self._artifact_min_median_price is None:
-                raise RuntimeError(
-                    "the loaded artifact enables the cross-sectional rank "
-                    "transform but records no `train_min_median_price`, so the "
-                    "cohort its percentiles are relative to cannot be "
-                    "reconstructed. Retrain rather than serve percentiles from "
-                    "a population the booster never saw."
-                )
-            # [] is a real answer ("nothing was skipped"); None is not.
-            if self._artifact_xs_rank_skipped is None:
-                raise RuntimeError(
-                    "the loaded artifact enables the cross-sectional rank "
-                    "transform but records no `xs_rank_skipped_cols`. The "
-                    "date-constant skip would then be re-derived from the "
-                    "predict frame, which ranks a different set of columns "
-                    "than training did (run 31440424106: 31/32 against 32/32). "
-                    "Retrain."
-                )
-            cohort = self._reference_cohort_mask(df)
-            n_cohort = df.loc[cohort, "item_id"].nunique()
-            n_all = df["item_id"].nunique()
-            logger.info(
-                f"  cross-sectional rank reference: {n_cohort:,}/{n_all:,} items "
-                f"at the artifact's >= ${self._artifact_min_median_price:g} floor"
-            )
-            trained = self._artifact_cohort_items
-            if trained and abs(n_cohort - trained) > 0.25 * trained:
-                logger.warning(
-                    f"  ⚠ the served cohort is {n_cohort:,} items against "
-                    f"{trained:,} at training — a >25% move means the frames "
-                    f"disagree about the universe, not that the market changed"
-                )
-            df = self._apply_cross_sectional_ranks(
-                df, list(self.feature_cols), reference_mask=cohort, skip_cols=self._artifact_xs_rank_skipped
             )
 
         # Align features with training columns (add missing, drop extras)
@@ -10233,13 +9903,7 @@ class ItemForecaster:
             # before they existed, so bumping would force every checkout into a
             # needless retrain for a change none of them enabled.
             "tier_lead": self.tier_lead_enabled(),
-            "cross_sectional_rank": self.cross_sectional_rank_enabled(),
-            # The cohort the transform above was computed over. predict's frame
-            # holds every backfilled item, so without these it cannot rebuild
-            # the population the booster's percentiles are relative to.
             "train_min_median_price": self._train_min_median_price,
-            "train_cohort_items": self._train_cohort_items,
-            "xs_rank_skipped_cols": self._train_xs_rank_skipped,
             # Whether NaN features were left for LightGBM's native handling
             # instead of median-imputed. Serving must follow this (matched
             # pair): see _feature_native_nan_served.
@@ -10391,10 +10055,7 @@ class ItemForecaster:
         # Reading a stored False as None would be wrong in the other direction --
         # it would let a stray env var change what an existing model is served.
         self._artifact_tier_lead = meta.get("tier_lead")
-        self._artifact_xs_rank = meta.get("cross_sectional_rank")
         self._artifact_min_median_price = meta.get("train_min_median_price")
-        self._artifact_cohort_items = meta.get("train_cohort_items")
-        self._artifact_xs_rank_skipped = meta.get("xs_rank_skipped_cols")
         self._artifact_feature_native_nan = meta.get("feature_native_nan")
         self._artifact_break_dates = frozenset(date.fromisoformat(s) for s in meta.get("break_dates", []))
         # The isotonic calibrators. `.get` default {} for the same reason as

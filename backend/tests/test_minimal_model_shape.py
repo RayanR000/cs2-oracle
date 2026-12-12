@@ -843,7 +843,6 @@ def test_diagnostics_arms_default_to_the_control():
     inputs = spec[True]["workflow_dispatch"]["inputs"]
     for name in (
         "tier_lead",
-        "cross_sectional_rank",
         "serve_outlier_gated_anchor",
         "force_hp_search",
     ):
@@ -860,7 +859,6 @@ def test_diagnostics_arms_default_to_the_control():
     # the two cannot drift apart.
     for key, inp in (
         ("TIER_LEAD_FEATURE", "tier_lead"),
-        ("CROSS_SECTIONAL_RANK", "cross_sectional_rank"),
         # Serving-only, so it reaches nothing this step trains --
         # but predict_smoke runs predict() from here, and an arm
         # that leaked into the scheduled run would move the served

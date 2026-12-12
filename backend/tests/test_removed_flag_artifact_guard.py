@@ -30,3 +30,11 @@ def test_an_artifact_without_the_bundle_loads():
 def test_a_pre_flag_artifact_reads_as_trained_without_it():
     meta = {"model_artifact_version": ItemForecaster.MODEL_ARTIFACT_VERSION}
     _forecaster()._check_artifact_version(meta)
+
+
+def test_an_artifact_trained_on_rank_transformed_features_refuses_to_load():
+    """CROSS_SECTIONAL_RANK was removed (refuted 2026-08-11); serving such an
+    artifact would feed its booster raw values from a different input space."""
+    meta = {"model_artifact_version": ItemForecaster.MODEL_ARTIFACT_VERSION, "cross_sectional_rank": True}
+    with pytest.raises(IncompatibleModelArtifact, match="CROSS_SECTIONAL_RANK"):
+        _forecaster()._check_artifact_version(meta)

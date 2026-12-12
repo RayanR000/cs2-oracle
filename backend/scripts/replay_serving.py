@@ -12,7 +12,7 @@ already on disk. Nothing is written to the database.
 
     REPLAY_ANCHOR=2026-06-01 venv/bin/python -m scripts.replay_serving
 
-Add `CROSS_SECTIONAL_RANK=1` (and any other instrument flag) to score an arm.
+Add an instrument flag to score an arm.
 Run the control at the same anchor and compare -- never against a stored
 number, per docs/changelog/2026-08-10-instrument-panel-first-read.md.
 
@@ -946,7 +946,7 @@ def _requested_horizons(argv) -> set | None:
 
     The reason is `model-diagnostics.yml`: its matrix trains ONE horizon per job
     beside boosters restored from the production cache, and a feature transform
-    like `CROSS_SECTIONAL_RANK` is applied to the whole frame rather than per
+    like `TIER_LEAD_FEATURE` is applied to the whole frame rather than per
     horizon. So in job `h` the other three horizons' boosters are fitted on
     untransformed features and fed transformed ones -- their rows are not a
     measurement of anything. Scoring them anyway would publish three garbage
@@ -1061,9 +1061,7 @@ def main() -> int:
 
     logger.info(f"Replaying the serving path at anchor {anchor}")
     logger.info(
-        f"  artifact: xs_rank={fc._artifact_xs_rank} "
-        f"floor={fc._artifact_min_median_price} "
-        f"skipped={fc._artifact_xs_rank_skipped}"
+        f"  artifact: floor={fc._artifact_min_median_price}"
     )
 
     served = fc.predict()

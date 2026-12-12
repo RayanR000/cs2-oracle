@@ -55,11 +55,6 @@ on:
         required: false
         default: false
         type: boolean
-      cross_sectional_rank:
-        description: 'Arm: rank-transform features within each date'
-        required: false
-        default: false
-        type: boolean
       feature_native_nan:
         description: 'Arm: leave NaN features for LightGBM native handling (no median impute; deep-review §10.4). Read dollar error + BAND COVERAGE'
         required: false
@@ -392,7 +387,6 @@ jobs:
           # oversight. Confirm any positive with FORCE_HP_SEARCH=1 before
           # believing the size of it.
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
-          CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
           # Changes what the boosters SEE (NaN vs median-imputed), so it must be
           # set on the training step. Serving follows meta.json's
           # feature_native_nan (matched pair); read the
@@ -456,7 +450,6 @@ jobs:
           ENVIRONMENT: production
           DEBUG: false
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
-          CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
           # Serving follows meta.json's feature_native_nan; set here for symmetry
           # so a fresh dispatch that has not loaded an artifact serves the arm.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
@@ -517,7 +510,6 @@ jobs:
         working-directory: ./backend
         env:
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
-          CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
           SIGMA_EXPONENT: ${{ inputs.sigma_exponent && '1' || '0' }}
           # Same three steps as SIGMA_EXPONENT and for the same reason:
@@ -541,9 +533,6 @@ jobs:
           # means `bash -e`, under which a bare failing test is a failed step.
           arms=""
           if [ "$TIER_LEAD_FEATURE" = "1" ]; then arms="tier_lead"; fi
-          if [ "$CROSS_SECTIONAL_RANK" = "1" ]; then
-            arms="${arms:+$arms+}xs_rank"
-          fi
           if [ "$SIGMA_EXPONENT" = "1" ]; then
             arms="${arms:+$arms+}sigma_exponent"
           fi
@@ -574,7 +563,6 @@ jobs:
             echo "## ${{ matrix.horizon }}d diagnostics — arm: \`${arm}\`"
             echo
             echo "\`TIER_LEAD_FEATURE=$TIER_LEAD_FEATURE\` "
-            echo "\`CROSS_SECTIONAL_RANK=$CROSS_SECTIONAL_RANK\` "
             echo "\`SERVE_OUTLIER_GATED_ANCHOR=$SERVE_OUTLIER_GATED_ANCHOR\` "
             echo "\`FORCE_HP_SEARCH=$FORCE_HP_SEARCH\` "
             echo "\`CV_MAX_TRAIN_ROWS=$CV_MAX_TRAIN_ROWS\`"
