@@ -45,4 +45,4 @@ Only a second preregistration: an offline replay of the shift **scoped to cheap 
 
 ## Instrument
 
-Extend `backend/scripts/cross_market_gap_read.py` with `--bands` (read-only, loads the frozen file, writes nothing); tests: band assignment at the cutoffs, liquid filter, within-band shuffle, recovered ratio on a planted cheap-only signal, no-signal fails, every bar, refusal on a short window.
+`backend/scripts/cross_market_gap_bands_read.py` (+ `tests/test_cross_market_gap_bands_read.py`): a separate read-only module that imports the frozen #163 instrument, loads its `config.json` and writes nothing. Tests: band assignment at the cutoffs, liquid filter, within-band shuffle, recovered ratio on a planted cheap-only signal, no-signal fails, every bar, refusal on a short window.
