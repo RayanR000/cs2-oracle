@@ -12,7 +12,7 @@
 # (docs/research/2026-08-25-gbm-retirement-decision.md). Waiting does not fix
 # that; only running the chain does.
 #
-# WRITES PRODUCTION. Forecasts go to prod Supabase (backend/.env) and the
+# WRITES PRODUCTION. Forecasts go to the ops partitions (data repo) and the
 # refreshed archive is force-pushed to RayanR000/cs2-oracle-data, exactly as CI
 # does. Everything below the env block is a transcription of the workflow, and
 # the env block is the part that must not drift: a wrong flag does not fail, it
@@ -181,7 +181,7 @@ esac
 if [ "$RUN_BACKTEST" -eq 1 ] && [ "$MODE" != "train-only" ]; then
   echo "== [4/6] Resolve matured forecasts (backtest) =="
   "$PY" scripts/backtest_accuracy.py --type forecast --update-bias 2>&1 | tee backtest.log
-  # Read-only against prod Postgres. The script moved to scripts/archive/ in the
+  # Reads the ops partitions. The script moved to scripts/archive/ in the
   # 09-22 cleanup; the old path skipped this gate silently until 2026-09-30.
   # Absent is still not a failure, so say so and carry on.
   if [ -f scripts/archive/centre_vs_lastprice.py ]; then
