@@ -12,8 +12,6 @@ docs/plans/2026-08-16-exceedance-band-scale-phase2-plan.md.
 
 from __future__ import annotations
 
-import inspect
-
 import numpy as np
 import pandas as pd
 from models.forecaster import ItemForecaster

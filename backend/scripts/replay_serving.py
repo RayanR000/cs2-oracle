@@ -1060,9 +1060,7 @@ def main() -> int:
         return 2
 
     logger.info(f"Replaying the serving path at anchor {anchor}")
-    logger.info(
-        f"  artifact: floor={fc._artifact_min_median_price}"
-    )
+    logger.info(f"  artifact: floor={fc._artifact_min_median_price}")
 
     served = fc.predict()
     if served.empty:

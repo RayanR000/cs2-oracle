@@ -13,8 +13,6 @@ import pandas as pd
 import pytest
 from models.forecaster import ItemForecaster, _feature_group
 
-from tests._source import method_closure_source
-
 # ----------------------------------------------------------------------
 # Gating
 # ----------------------------------------------------------------------
@@ -239,24 +237,6 @@ def test_row_count_and_order_are_preserved():
 # ----------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ----------------------------------------------------------------------
 # The wiring seam: allowlist -> prune -> transform, in that order
 # ----------------------------------------------------------------------
@@ -319,8 +299,6 @@ def test_tier_lead_is_dropped_by_the_allowlist_when_the_flag_is_off(monkeypatch)
     fc.feature_cols = fc._select_feature_cols(df, ItemForecaster.HORIZONS, ItemForecaster.SHELVED_FEATURES)
     fc._reduce_feature_cols(df)
     assert "tier_lead_return_1d" not in fc.feature_cols
-
-
 
 
 # ----------------------------------------------------------------------
@@ -397,26 +375,6 @@ def _cohort_panel():
     return pd.DataFrame(rows)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ----------------------------------------------------------------------
 # The skip set must follow the artifact, not the served frame
 #
@@ -425,13 +383,3 @@ def _cohort_panel():
 # there only (run 31440424106). The column then reaches the booster raw where
 # it was fitted ranked.
 # ----------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
