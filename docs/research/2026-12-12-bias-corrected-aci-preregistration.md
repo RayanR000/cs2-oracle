@@ -23,7 +23,7 @@ Fixed by the freeze commit, which records a hash of the parameter file under `do
 - **Parameters:** ACI step size, EWM span and dead-zone rule are taken from the paper's stated defaults, written to the parameter file before the window opens, and **not tuned on any panel**. If the paper states no default for one, it is set to a single stated value in the freeze commit, with the reason.
 - **Cohort and basis:** served rows ≥ $1, `excluded_forecast_date` applied, scored in dollars against `actual_price`, per `backtest-scoring.md`. The served comparator is the published band (`predicted_price_low/high`).
 - **Warm-up:** the first 30 forecast dates before the window start are used only to initialise state (EWM, ACI threshold). They are never scored.
-- **Window:** the first **20 scoreable forecast dates on or after 2026-12-13** per horizon. Later dates never enter, so a re-run returns the same answer. The instrument refuses to run before 20 dates exist for that horizon; expected reads about early January (h=3, h=7), mid January (h=14) and early February (h=30).
+- **Window:** the first **20 scoreable forecast dates on or after 2026-12-20** per horizon. Later dates never enter, so a re-run returns the same answer. The instrument refuses to run before 20 dates exist for that horizon; expected reads about early January (h=3, h=7), mid January (h=14) and early February (h=30).
 - **Arms:** served; lag-aware ACI; lag-aware BC-ACI. Three arms, one parameter set each. No other arm on this window.
 
 ## Statistics
