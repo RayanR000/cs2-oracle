@@ -47,11 +47,6 @@ def centre_champion(horizon: int) -> str:
     return CENTRE_CHAMPIONS[horizon]
 
 
-def centre_challengers(horizon: int) -> tuple[str, ...]:
-    champion = centre_champion(horizon)
-    return tuple(name for name in ("gbm_q50", "last_price") if name != champion)
-
-
 _validate_centre_policy()
 
 logger = logging.getLogger(__name__)

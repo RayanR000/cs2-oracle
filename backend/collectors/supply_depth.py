@@ -340,13 +340,6 @@ def parse_market_csgo(payload: Any, snapshot_day: date, collected_at: datetime) 
     )
 
 
-def _parse_created_at(raw: Any) -> pd.Timestamp | None:
-    if not raw:
-        return None
-    ts = pd.to_datetime(raw, utc=True, errors="coerce")
-    return None if pd.isna(ts) else ts
-
-
 def _parse_created_at_series(raw: pd.Series) -> pd.Series:
     """Vectorised `created_at` parse, with a per-element fallback.
 

@@ -19,7 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import db.parquet as parquet
-from db.parquet import _append_parquet, _atomic_write, _tmp_path, delete_table
+from db.parquet import _append_parquet, _atomic_write, _tmp_path
 
 
 def _frame() -> pd.DataFrame:
@@ -30,35 +30,6 @@ def test_tmp_paths_are_writer_unique():
     base = Path("/tmp/ops/tbl.parquet")
     assert _tmp_path(base) != _tmp_path(base)
     assert _tmp_path(base).parent == base.parent
-
-
-def test_delete_table_removes_only_matching_rows(tmp_path, monkeypatch):
-    monkeypatch.setattr(parquet, "OPS_DIR", tmp_path)
-    parquet.append_table("t", _frame(), ["id"])
-    delete_table("t", {"id": 2})
-    out = parquet.read_table("t").sort_values("id").reset_index(drop=True)
-    assert out["id"].tolist() == [1, 3]
-    assert out["val"].tolist() == ["a", "c"]
-
-
-def test_delete_table_missing_table_is_noop(tmp_path, monkeypatch):
-    monkeypatch.setattr(parquet, "OPS_DIR", tmp_path)
-    delete_table("nope", {"id": 1})  # must not raise
-
-
-def test_delete_table_uses_atomic_write(tmp_path, monkeypatch):
-    """The rewrite goes through _atomic_write — no direct overwrite."""
-    monkeypatch.setattr(parquet, "OPS_DIR", tmp_path)
-    parquet.append_table("t", _frame(), ["id"])
-    before = (tmp_path / "t.parquet").read_bytes()
-    with patch("db.parquet._atomic_write") as mock_atomic:
-        delete_table("t", {"id": 1})
-        assert mock_atomic.call_count == 1
-        path, filtered = mock_atomic.call_args[0]
-        assert path == tmp_path / "t.parquet"
-        assert sorted(filtered["id"].tolist()) == [2, 3]
-    # The spy wrote nothing: the live file is untouched.
-    assert (tmp_path / "t.parquet").read_bytes() == before
 
 
 def test_append_parquet_leaves_no_temp_files(tmp_path):

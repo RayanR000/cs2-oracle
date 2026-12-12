@@ -3,7 +3,6 @@
 Gated by MLFLOW_ENABLED=1. When off, every function is a no-op.
 """
 
-import json
 import logging
 import os
 from contextlib import contextmanager
@@ -62,46 +61,3 @@ def log_artifact_file(path: str):
     import mlflow
 
     mlflow.log_artifact(path)
-
-
-def log_meta_json(meta: dict, tmp_dir: str):
-    if not mlflow_enabled():
-        return
-    import mlflow
-
-    path = os.path.join(tmp_dir, "meta.json")
-    with open(path, "w") as f:
-        json.dump(meta, f, default=str)
-    mlflow.log_artifact(path)
-
-
-def register_model(run_id: str, model_name: str = "cs2-oracle-forecaster"):
-    """Register a training run's artifacts as a model version."""
-    if not mlflow_enabled():
-        return None
-    import mlflow
-
-    try:
-        uri = f"runs:/{run_id}/model"
-        mv = mlflow.register_model(uri, model_name)
-        logger.info(f"Registered model {model_name} version {mv.version}")
-        return mv
-    except Exception as e:
-        logger.warning(f"Model registration failed: {e}")
-        return None
-
-
-def promote_model(model_name: str, version: int, alias: str = "production"):
-    """Set an alias on a model version (e.g. 'production', 'staging')."""
-    if not mlflow_enabled():
-        return None
-    import mlflow
-
-    client = mlflow.tracking.MlflowClient()
-    try:
-        client.set_registered_model_alias(name=model_name, alias=alias, version=str(version))
-        logger.info(f"Set alias '{alias}' on {model_name} v{version}")
-        return True
-    except Exception as e:
-        logger.warning(f"Model alias assignment failed: {e}")
-        return None

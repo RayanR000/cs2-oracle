@@ -32,7 +32,7 @@ paths:
   **`db/parquet.py::append_monthly` does NOT** — `_append_parquet` selects `_new`
   unconditionally and keeps an existing row only `WHERE NOT EXISTS` a match (`:250-262`), so a
   re-append takes the *new* row's `ingested_at`. Every caller of `append_monthly` that cares
-  about arrival has to restore it itself; `collectors/price_history_import.py` does. Corrected
+  about arrival has to restore it itself; the since-deleted `collectors/price_history_import.py` did. Corrected
   2026-08-09 — this rule previously stated first-arrival as archive-wide, and one importer was
   written against that claim before it was measured. **The migration HAS since run** (this rule
   previously said it had not): verified 2026-08-21, every stored price file — working copy and

@@ -85,39 +85,6 @@ class PriceHistory(Base):
     __table_args__ = (Index("idx_price_history_source", "source"),)
 
 
-def backfilled_item_clause():
-    """SQLAlchemy filter expression: item has backfilled history.
-
-    Listing endpoints filter on this so the site only surfaces items with
-    enough data for charts and analysis; snapshot-tier items stay reachable
-    by direct link but are not listed.
-    """
-    return Item.is_backfilled == 1
-
-
-class CollectionRun(Base):
-    """Collection run model - persisted collector health and run metadata"""
-
-    __tablename__ = "collection_runs"
-
-    id = Column(Integer, primary_key=True)
-    started_at = Column(DateTime, nullable=False)
-    finished_at = Column(DateTime, nullable=True, index=True)
-    status = Column(String(50), nullable=False)
-    total_items = Column(Integer, nullable=False, default=0)
-    successful = Column(Integer, nullable=False, default=0)
-    failed = Column(Integer, nullable=False, default=0)
-    duration_seconds = Column(Float, nullable=True)
-    error_message = Column(String(1000), nullable=True)
-    source_breakdown = Column(JSON, nullable=True)
-    created_at = Column(DateTime, default=utcnow_naive)
-
-    __table_args__ = (
-        Index("idx_collection_runs_started_at", "started_at"),
-        Index("idx_collection_runs_status", "status"),
-    )
-
-
 class Event(Base):
     """Event model - market-moving events"""
 
@@ -199,57 +166,6 @@ class User(Base):
     avatar_url = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=utcnow_naive)
     last_login = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
-
-
-class EventImpact(Base):
-    """Event impact model - historical price movements around events"""
-
-    __tablename__ = "event_impacts"
-
-    id = Column(Integer, primary_key=True)
-    event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
-    item_id = Column(Integer, ForeignKey("items.id"), nullable=True)
-    price_day_before = Column(Float, nullable=True)
-    price_day_1 = Column(Float, nullable=True)
-    price_day_3 = Column(Float, nullable=True)
-    price_day_7 = Column(Float, nullable=True)
-    impact_pct_1day = Column(Float, nullable=True)
-    impact_pct_3day = Column(Float, nullable=True)
-    impact_pct_7day = Column(Float, nullable=True)
-    peak_impact_pct = Column(Float, nullable=True)
-    peak_impact_day = Column(Integer, nullable=True)
-    duration_days = Column(Integer, nullable=True)
-    z_score = Column(Float, nullable=True)  # Statistical significance
-    created_at = Column(DateTime, default=utcnow_naive)
-
-    __table_args__ = (
-        Index("idx_event_impact_event_item", "event_id", "item_id"),
-        UniqueConstraint("event_id", "item_id", name="uq_event_impact_event_item"),
-    )
-
-
-class EventPattern(Base):
-    """Event pattern model - learned patterns from historical events"""
-
-    __tablename__ = "event_patterns"
-
-    id = Column(Integer, primary_key=True)
-    event_type = Column(String(50), nullable=False)
-    item_id = Column(Integer, ForeignKey("items.id"), nullable=True)
-    sample_size = Column(Integer, nullable=False, default=0)
-    avg_impact_1day = Column(Float, nullable=True)
-    avg_impact_3day = Column(Float, nullable=True)
-    avg_impact_7day = Column(Float, nullable=True)
-    std_dev = Column(Float, nullable=True)
-    consistency_score = Column(Float, nullable=True)  # 0-1: how consistent is the pattern
-    holdout_accuracy = Column(Float, nullable=True)  # 0-1: validation accuracy
-    created_at = Column(DateTime, default=utcnow_naive)
-    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
-
-    __table_args__ = (
-        Index("idx_event_pattern_type_item", "event_type", "item_id"),
-        UniqueConstraint("event_type", "item_id", name="uq_event_pattern_type_item"),
-    )
 
 
 class PredictionAccuracy(Base):
@@ -384,29 +300,6 @@ class ForecastOutcome(Base):
     )
 
 
-class AccuracyAlert(Base):
-    """Concept drift monitoring — tracks accuracy degradation over time.
-
-    Alerts are generated when sliding-window directional accuracy drops
-    below a threshold, indicating the model has drifted and needs retraining.
-    """
-
-    __tablename__ = "accuracy_alerts"
-
-    id = Column(Integer, primary_key=True)
-    prediction_type = Column(String(50), nullable=False, index=True)
-    horizon_days = Column(Integer, nullable=True)
-    sliding_window_days = Column(Integer, nullable=False, default=7)
-    current_accuracy = Column(Float, nullable=False)
-    threshold_accuracy = Column(Float, nullable=False, default=60.0)
-    sample_count = Column(Integer, nullable=False, default=0)
-    triggered_at = Column(DateTime, nullable=False, default=utcnow_naive)
-    resolved_at = Column(DateTime, nullable=True)
-    details = Column(JSON, nullable=True)
-
-    __table_args__ = (Index("idx_alert_type_triggered", "prediction_type", "triggered_at"),)
-
-
 class ForecastCandidate(Base):
     """Shadow prediction record — exact served challenger predictions.
 
@@ -481,88 +374,3 @@ class ForecastCandidateOutcome(Base):
     percentage_error = Column(Float, nullable=True)
     in_interval = Column(Boolean, nullable=True)
     resolution_version = Column(String(50), nullable=False)
-
-
-class SupplySnapshot(Base):
-    """Daily snapshot of supply-side data (listing counts).
-
-    Captures sell_listings from Steam Market and quantity from Skinport
-    once per day. Used by the forecaster to compute supply-depth features
-    like `sell_listings_log`, `supply_change_7d`, and `supply_to_volume_ratio`.
-
-    Only the most recent snapshot per item is kept (upserted by date).
-    """
-
-    __tablename__ = "supply_snapshots"
-
-    item_id = Column(Integer, ForeignKey("items.id"), primary_key=True)
-    snapshot_date = Column(Date, primary_key=True)
-    sell_listings = Column(Integer, nullable=True)
-    skinport_quantity = Column(Integer, nullable=True)
-    source = Column(String(50), default="steam_burst")  # steam_burst, skinport
-    created_at = Column(DateTime, default=utcnow_naive)
-
-
-class SocialMention(Base):
-    """Reddit social mention — tracks skin name mentions and FinBERT sentiment."""
-
-    __tablename__ = "social_mentions"
-
-    item_id = Column(Integer, ForeignKey("items.id"), primary_key=True)
-    source = Column(String(50), primary_key=True, default="reddit")
-    post_id = Column(String(50), primary_key=True)
-    subreddit = Column(String(50), nullable=True)
-    post_title = Column(String(500), nullable=True)
-    post_score = Column(Integer, nullable=True)
-    post_url = Column(String(500), nullable=True)
-    sentiment_score = Column(Float, nullable=True)
-    mentioned_at = Column(DateTime, nullable=False)
-    collected_at = Column(DateTime, default=utcnow_naive)
-
-    __table_args__ = (
-        Index("idx_social_item_source", "item_id", "source"),
-        Index("idx_social_mentioned_at", "mentioned_at"),
-    )
-
-
-class EventCorrelation(Base):
-    """Event correlation model - causal analysis with statistical rigor"""
-
-    __tablename__ = "event_correlations"
-
-    id = Column(Integer, primary_key=True)
-    event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
-    item_id = Column(Integer, ForeignKey("items.id"), nullable=True)
-
-    # Raw measurements
-    price_change_pct = Column(Float, nullable=True)
-    control_group_change_pct = Column(Float, nullable=True)
-
-    # 6-point statistical rigor checks
-    significance_test_zscore = Column(Float, nullable=True)  # Is change > 2x baseline variance?
-    significance_passed = Column(Integer, default=0)  # 0/1
-
-    control_group_diff = Column(Float, nullable=True)  # Affected - Control
-    control_group_passed = Column(Integer, default=0)  # 0/1: Is affected > control?
-
-    pattern_consistency_score = Column(Float, nullable=True)  # 0-1: Does pattern repeat?
-    pattern_passed = Column(Integer, default=0)  # 0/1: > 0.7 consistency?
-
-    confounding_events_count = Column(Integer, default=0)  # Events same day?
-    confounding_passed = Column(Integer, default=0)  # 0/1: Only 1 event on date?
-
-    lag_analysis_peak_day = Column(Integer, nullable=True)  # When is impact strongest?
-    lag_passed = Column(Integer, default=0)  # 0/1: Peak within expected window?
-
-    holdout_validation_accuracy = Column(Float, nullable=True)  # How well does pattern work on new data?
-    validation_passed = Column(Integer, default=0)  # 0/1: > 0.6 accuracy?
-
-    # Final confidence score
-    confidence_score = Column(Float, nullable=True)  # 0-1: Weighted average of 6 checks
-
-    created_at = Column(DateTime, default=utcnow_naive)
-
-    __table_args__ = (
-        Index("idx_event_correlation_event_item", "event_id", "item_id"),
-        UniqueConstraint("event_id", "item_id", name="uq_event_correlation_event_item"),
-    )
