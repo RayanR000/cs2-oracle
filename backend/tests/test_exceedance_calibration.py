@@ -139,36 +139,6 @@ def test_ece_is_count_weighted():
     assert np.isnan(ItemForecaster.exceedance_ece([]))
 
 
-# --- serving: calibrated disclosed, raw band -------------------------------
-
-
-def test_disclosed_path_calibrates_while_band_stays_raw(tmp_path, monkeypatch):
-    """The matched pair: q_hat is tied to RAW p, so band_scale must never see
-    the calibrated one, while the disclosed exceed_p must."""
-    monkeypatch.setenv("CLIMATOLOGY_SCALE", "0")
-    monkeypatch.delenv("LEARNED_SCALE", raising=False)
-    monkeypatch.delenv("SIGMA_EXPONENT", raising=False)
-    f = _forecaster(tmp_path)
-    head = _exc_head(f)
-    f.exceedance_models = {7: head}
-    f.feature_medians = pd.Series({"f": 0.0, "g": 0.0})
-    f._artifact_exceedance_scale = True
-    # A shrink toward 0.2 everywhere: calibrated != raw at every p.
-    f.exceedance_calibrators = {7: {"xs": [0.001, 0.5, 1.0], "ys": [0.001, 0.2, 0.6]}}
-
-    rng = np.random.default_rng(1)
-    rows = pd.DataFrame({"f": rng.normal(size=40), "g": rng.normal(size=40)})
-    sigma = np.full(40, 0.07)
-    raw = np.clip(head.predict(rows[head.feature_name()]), 1e-3, 1.0)
-
-    scale = f.band_scale(7, rows, sigma)
-    np.testing.assert_allclose(scale, sigma * np.sqrt(raw))
-
-    disclosed = f.exceedance_probability(7, rows)
-    np.testing.assert_allclose(disclosed, np.clip(np.interp(raw, [0.001, 0.5, 1.0], [0.001, 0.2, 0.6]), 1e-3, 1.0))
-    assert not np.allclose(disclosed, raw)
-
-
 def test_calibrate_flag_off_serves_raw(tmp_path, monkeypatch):
     monkeypatch.setenv("EXCEEDANCE_CALIBRATE", "0")
     f = _forecaster(tmp_path)

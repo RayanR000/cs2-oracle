@@ -1065,11 +1065,6 @@ class ItemForecaster:
         # Whether the artifact was trained with BREAK_AWARE_LOOKBACKS; serving
         # follows it. None = older meta.json, does not say.
         self._artifact_break_aware_lookbacks: bool | None = None
-        # Whether the band was CALIBRATED against sigma * sqrt(p_exceed). Serving
-        # must follow this, not the environment: q_hat and the scale are a matched
-        # pair, so a plain-sigma artifact reloaded with EXCEEDANCE_SCALE=1 in the
-        # env must keep serving plain sigma. None = "older meta.json, does not say".
-        self._artifact_exceedance_scale: bool | None = None
         self._artifact_exceedance_meta: bool | None = None
         # Whether the band was CALIBRATED against the climatology scale. Same
         # matched-pair rule as the exceedance flag above. None = older meta.json.
@@ -1434,33 +1429,6 @@ class ItemForecaster:
         return os.environ.get("SIGMA_EXPONENT") == "1"
 
     @staticmethod
-    def exceedance_scale_enabled() -> bool:
-        """Whether the band divides by `sigma * sqrt(p_exceed)` instead of `sigma`.
-
-        `p_exceed` is the per-item exceedance head's probability the h-day move
-        clears the round-trip cost (`self.exceedance_models`) — a magnitude signal,
-        never a directional call (invariant 4). It is passed to conformal as a
-        `learned_scale` ARRAY, so `beta` stays neutral (`resolve_scale` forbids a
-        learned scale beside `beta != 1`) and q_hat is dimensionally tied to the
-        scale, exactly as it is to `beta` under SIGMA_EXPONENT.
-
-        Measured offline against the REAL production scale
-        (`docs/changelog/2026-08-16-exceedance-probability-improves-band-conditional-coverage.md`):
-        at matched 0.80 marginal coverage the plain-sigma band covers the
-        volatile-tail quintile at only 31-44%; `sigma * sqrt(p)` lifts that to
-        47-53% for ~5-15% more median width. It does NOT reach 0.80 (the residual
-        is the trailing-vs-forward volatility gap no in-sample scale closes) and the
-        reallocation is one-sided (it widens hard items without narrowing easy ones).
-
-        Mutually exclusive with LEARNED_SCALE and SIGMA_EXPONENT — three alternative
-        band denominators, not layers (`_calibrate_conformal` raises if combined).
-        Off by default; the served headline stays gated by MIN_HEADLINE_DATES=20.
-        Set EXCEEDANCE_SCALE=1. See
-        docs/plans/2026-08-16-exceedance-band-scale-phase2-plan.md.
-        """
-        return os.environ.get("EXCEEDANCE_SCALE") == "1"
-
-    @staticmethod
     def ranking_head_enabled() -> bool:
         return RANKING_HEAD_ENABLED
 
@@ -1482,19 +1450,12 @@ class ItemForecaster:
 
     @staticmethod
     def exceedance_head_enabled() -> bool:
-        """Whether to TRAIN the exceedance head as a disclosed per-item output,
-        independent of whether the band uses it as a width scale.
+        """Whether to TRAIN the exceedance head as a disclosed per-item output.
 
         The head predicts `P(the h-day move clears the round-trip cost)` — a
-        magnitude signal, never a directional call (invariant 4). Under
-        `EXCEEDANCE_SCALE` the band divides by `sigma * sqrt(p)` and the head is
-        trained for that; but the winning band scale is the climatology one
-        (`CLIMATOLOGY_SCALE`, on by default and mutually exclusive with it), so
-        with the flag off no head is fit and no `exceed_p` is produced at all.
-        This flag decouples the head's COMPUTATION from the band-scale flag, so
-        the probability can be served as its own product signal while the band
-        stays on climatology. `EXCEEDANCE_SCALE` implies it (the scale needs the
-        head). On by default since 2026-09-19 (ad2d43e). Serving emits `exceed_p` whenever a head is present
+        magnitude signal, never a directional call (invariant 4). It is served
+        as its own product signal; the band stays on climatology. On by default
+        since 2026-09-19 (ad2d43e). Serving emits `exceed_p` whenever a head is present
         in the artifact — head presence is self-describing, so the cutover follows
         the artifact with no separate meta flag. Set EXCEEDANCE_HEAD=1. See
         docs/plans/2026-08-16-exceedance-band-scale-phase2-plan.md.
@@ -1550,16 +1511,6 @@ class ItemForecaster:
         logger.info(f"  Exceedance meta: {len(meta_cols)} extra features ({len(feature_cols)} -> {len(cols)})")
         return train_set[cols]
 
-    def _exceedance_scale_served(self) -> bool:
-        """Whether predict() applies the exceedance scale, following the artifact.
-
-        The matched-pair rule: q_hat was calibrated with the scale iff the artifact
-        says so, so serving must read the artifact and only fall back to the
-        environment when none is loaded (the cold-start / pre-flag case)."""
-        if self._artifact_exceedance_scale is not None:
-            return self._artifact_exceedance_scale
-        return self.exceedance_scale_enabled()
-
     @staticmethod
     def climatology_scale_enabled() -> bool:
         """Whether the band scale is a per-item CLIMATOLOGICAL dispersion instead
@@ -1568,7 +1519,7 @@ class ItemForecaster:
         The scale is the item's own trailing h-day return dispersion, shrunk
         toward its price tier's pool by `n_i/(n_i+K)`. It is passed to conformal
         as a `learned_scale` ARRAY, so `beta` stays neutral and q_hat is
-        dimensionally tied to it — exactly like EXCEEDANCE_SCALE / LEARNED_SCALE.
+        dimensionally tied to it — exactly like LEARNED_SCALE.
 
         Measured offline against the REAL production scale on the durable archive
         (`docs/research/2026-08-19-climatology-vs-gbm-band.md`): at matched 0.80
@@ -1576,7 +1527,7 @@ class ItemForecaster:
         285 test dates. Unlike the sigma-tilt/learned-scale arms it wins OUT of
         sample, because it is variance reduction, not signal extraction.
 
-        Mutually exclusive with SIGMA_EXPONENT / LEARNED_SCALE / EXCEEDANCE_SCALE
+        Mutually exclusive with SIGMA_EXPONENT / LEARNED_SCALE
         — four alternative band denominators, not layers (`_calibrate_conformal`
         raises if combined). **On by default since 2026-08-19** — the sole band
         scale that wins OUT of sample (variance reduction, not signal). Set
@@ -5901,14 +5852,10 @@ class ItemForecaster:
         # voided); reuses the direction head's tree params and served-cohort
         # reweighting. None where <2 classes survive (a degenerate horizon).
         #
-        # Trained when EITHER the band uses it as a scale (EXCEEDANCE_SCALE) OR
-        # it is served as a disclosed output (EXCEEDANCE_HEAD). The two are
-        # decoupled: the band's q_hat only becomes exceedance-based when the OOF
-        # exceed_p is computed in the CV path (gated on EXCEEDANCE_SCALE alone,
-        # a matched pair), whereas the served `exceed_p` field needs only a head
-        # in the artifact. With both flags off no head is fit and the artifact is
-        # byte-identical to the pre-Phase-2 one.
-        if self.exceedance_scale_enabled() or self.exceedance_head_enabled():
+        # Trained when it is served as a disclosed output (EXCEEDANCE_HEAD). The
+        # served `exceed_p` field needs only a head in the artifact; with the
+        # flag off no head is fit.
+        if self.exceedance_head_enabled():
             _exc_start = time.time()
             X_exc = self._exceedance_feature_matrix(train_set, self.feature_cols)
             X_exc_clean = X_exc.replace([np.inf, -np.inf], np.nan)
@@ -8019,8 +7966,7 @@ class ItemForecaster:
         loaded exceedance head — FLAG-INDEPENDENT.
 
         This is the disclosed product signal, not the band denominator, so it does
-        not read `_exceedance_scale_served`: whenever a head is present it is
-        served, whether the band uses climatology, sigma, or the exceedance scale.
+        not depend on the band scale: whenever a head is present it is served.
         A magnitude signal, never a directional call (invariant 4). Missing head
         features are filled from `feature_medians`, exactly as the band-scale path
         does.
@@ -8067,14 +8013,6 @@ class ItemForecaster:
                 return clim
             # Flag on but no table for this horizon: fall through to sigma, which
             # is coherent because q_hat was then calibrated on sigma too.
-
-        # Exceedance scale takes precedence and follows the ARTIFACT: q_hat was
-        # calibrated against sigma * sqrt(p_exceed) iff `_exceedance_scale_served`,
-        # so applying it on any other artifact would serve a mismatched q_hat.
-        if self._exceedance_scale_served():
-            p = self.exceedance_probability(horizon, rows, calibrated=False)
-            if p is not None:
-                return np.asarray(sigma, dtype=float) * np.sqrt(p)
 
         return None
 
@@ -8273,7 +8211,7 @@ class ItemForecaster:
             _, served_mid, _ = self._recenter_on_direction(mid, mid, mid, direction_class)
 
         centre = mid if served_mid is None else served_mid
-        # Out-of-fold exceedance probability, the band scale for EXCEEDANCE_SCALE.
+        # Out-of-fold exceedance probability, for the isotonic calibrator.
         # Positional like `row_index`: aligned to the same frame as `mid`.
         exc = None if exceed_p is None else np.asarray(exceed_p, dtype=float)
         if exc is not None and exc.shape[0] != mid.shape[0]:
@@ -8358,19 +8296,6 @@ class ItemForecaster:
         # incoherent one.
         holdout_clf = self.direction_models.get(horizon)
         holdout_cls = None if holdout_clf is None else holdout_clf.predict(X_val).argmax(axis=1)
-        # Exceedance scale from the served head — IN-SAMPLE, like holdout_cls
-        # above, because this last-resort path has no fold to hold out. The band
-        # under-covers here for the same reason it does for every other quantity;
-        # a coherent-but-optimistic scale beats none.
-        holdout_exceed = None
-        if self.exceedance_scale_enabled():
-            head = self.exceedance_models.get(horizon)
-            if head is not None:
-                exc_cols = head.feature_name()
-                X_exc_ho = val_set.reindex(columns=exc_cols, fill_value=0).replace([np.inf, -np.inf], np.nan)
-                if not self.feature_medians.empty:
-                    X_exc_ho = self._impute_features(X_exc_ho, self.feature_medians.reindex(exc_cols), served=False)
-                holdout_exceed = head.predict(X_exc_ho)
         records = self._conformal_records(
             p50,
             y_val.values,
@@ -8378,7 +8303,6 @@ class ItemForecaster:
             val_set["price"].values,
             direction_class=holdout_cls,
             residual_actual_ret=self._calibration_returns(val_set, horizon, y_val.values),
-            exceed_p=holdout_exceed,
             exceed_y=(
                 val_set[f"target_exceed_{horizon}d"].to_numpy(dtype=float)
                 if f"target_exceed_{horizon}d" in val_set.columns
@@ -8498,36 +8422,6 @@ class ItemForecaster:
             f"served from it, and the held-out leg is the one that can fail."
         )
         return out
-
-    def _exceedance_learned_scale(self, horizon: int, records_df: pd.DataFrame, sigma) -> np.ndarray | None:
-        """`sigma * sqrt(p_exceed)` for the calibration rows, or None.
-
-        `p_exceed` is `records_df["exceed_p"]`, the OUT-OF-FOLD exceedance-head
-        probability the record builder attached per row (the CV path fits a
-        per-fold head so this is honest; the holdout path is in-sample and already
-        warns). Clipped to (1e-3, 1] so a zero probability cannot collapse the band
-        to zero width. Returns None when the flag is off, and None-with-a-WARNING
-        when the flag is on but the rows carry no probability — a q_hat fitted on
-        plain sigma is coherent, just not the arm that was asked for.
-        """
-        if not self.exceedance_scale_enabled():
-            return None
-        if "exceed_p" not in records_df.columns:
-            logger.warning(
-                f"  {horizon}d EXCEEDANCE_SCALE=1 but the calibration rows carry "
-                f"no out-of-fold exceed_p (the head may have degenerated to <2 "
-                f"classes on every fold) — q_hat falls back to plain sigma and the "
-                f"arm is NOT in effect for this horizon."
-            )
-            return None
-        p = np.clip(records_df["exceed_p"].to_numpy(dtype=float), 1e-3, 1.0)
-        logger.info(
-            f"  {horizon}d exceedance scale: sigma * sqrt(p_exceed) on "
-            f"{p.size:,} calibration rows (p median {np.median(p):.3f}) — q_hat "
-            f"is DIMENSIONALLY TIED to it and must never be compared with a "
-            f"plain-sigma q_hat."
-        )
-        return np.asarray(sigma, dtype=float) * np.sqrt(p)
 
     @staticmethod
     def _price_tier_array(prices) -> np.ndarray:
@@ -8652,14 +8546,7 @@ class ItemForecaster:
         resid = records_df["residual_pct"].to_numpy(dtype=float)
         sigma = records_df["sigma"].to_numpy(dtype=float)
 
-        if self.exceedance_scale_enabled() and self.sigma_exponent_enabled():
-            raise RuntimeError(
-                "EXCEEDANCE_SCALE=1 is set alongside SIGMA_EXPONENT. They are "
-                "alternative band denominators, not layers — each redefines the "
-                "scale q_hat is calibrated against, and composing them serves a "
-                "q_hat in the wrong units. Pick one."
-            )
-        if self.climatology_scale_enabled() and (self.sigma_exponent_enabled() or self.exceedance_scale_enabled()):
+        if self.climatology_scale_enabled() and self.sigma_exponent_enabled():
             raise RuntimeError(
                 "CLIMATOLOGY_SCALE=1 is set alongside another band-scale flag. "
                 "They are alternative band denominators, not layers — each "
@@ -8672,11 +8559,7 @@ class ItemForecaster:
         # dimensionally tied to it. Takes precedence; the others are off by the
         # guards above when it is on.
         climatology = self._fit_climatology_scale(horizon, records_df, feature_frame)
-        # sigma * sqrt(p_exceed), from the OUT-OF-FOLD probabilities the record
-        # builder attached (`exceed_p`). It is a full `learned_scale` denominator,
-        # so beta stays neutral below and q_hat is dimensionally tied to it.
-        exceedance = None if climatology is not None else self._exceedance_learned_scale(horizon, records_df, sigma)
-        learned = climatology if climatology is not None else exceedance
+        learned = climatology
 
         # The exponent, fitted on the SAME rows q_hat is, and stored in the same
         # breath. Nothing between these two statements may raise or return, or an
@@ -10134,19 +10017,12 @@ class ItemForecaster:
             if pred_cls is not None:
                 pt_records_clf.extend(self._direction_records_from_classes(pred_cls, actual_cls, val_df["date"]))
 
-            # Out-of-fold exceedance probability for the band scale
-            # (EXCEEDANCE_SCALE) AND for the isotonic calibrator + Brier /
-            # reliability report below. Fit ON THIS FOLD's train and predict on
-            # its held-out val, so the p that scales q_hat — and the (p, y)
-            # pairs the calibrator is fitted on — never saw the rows they
-            # describe: the same cross-fit honesty the learned scale needs,
-            # gotten here for free because the fold split already holds val
-            # out. Gated on EITHER flag that trains the head: with
-            # EXCEEDANCE_HEAD=1 (production: disclosed move_odds on a
-            # climatology band) the scale gate alone would leave no OOF p and
-            # the head would serve uncalibrated with no Brier anywhere.
+            # Out-of-fold exceedance probability for the isotonic calibrator +
+            # Brier / reliability report below. Fit ON THIS FOLD's train and
+            # predict on its held-out val, so the (p, y) pairs the calibrator is
+            # fitted on never saw the rows they describe.
             fold_exceed_p = None
-            if self.exceedance_scale_enabled() or self.exceedance_head_enabled():
+            if self.exceedance_head_enabled():
                 # Raise, don't KeyError: the flags are environment-read, so a
                 # leaked EXCEEDANCE_HEAD=1 (import-time setdefault did exactly
                 # this to 25 tests) otherwise surfaces as a bare KeyError with
@@ -10154,7 +10030,7 @@ class ItemForecaster:
                 _exc_col = f"target_exceed_{horizon}d"
                 if _exc_col not in train_df.columns:
                     raise RuntimeError(
-                        f"EXCEEDANCE_HEAD/EXCEEDANCE_SCALE is on but the frame has no "
+                        f"EXCEEDANCE_HEAD is on but the frame has no "
                         f"`{_exc_col}` column, so the exceedance head cannot train. "
                         f"Frames from prepare_targets always carry it; a frame without "
                         f"it means the flags are on where they were never intended."
@@ -10653,7 +10529,6 @@ class ItemForecaster:
             # Whether price-technical features spanning a source break were
             # NaN'd; serving follows it (see _break_aware_lookbacks_served).
             "break_aware_lookbacks": self.break_aware_lookbacks_enabled(),
-            "exceedance_scale": self.exceedance_scale_enabled(),
             "exceedance_meta": self.exceedance_meta_enabled(),
             # The isotonic map raw p -> calibrated p per horizon, fitted on
             # the CV path's out-of-fold (p, y) pairs, plus the Brier/ECE
@@ -10809,7 +10684,6 @@ class ItemForecaster:
         self._artifact_feature_native_nan = meta.get("feature_native_nan")
         self._artifact_break_aware_lookbacks = meta.get("break_aware_lookbacks")
         self._artifact_break_dates = frozenset(date.fromisoformat(s) for s in meta.get("break_dates", []))
-        self._artifact_exceedance_scale = meta.get("exceedance_scale")
         self._artifact_exceedance_meta = meta.get("exceedance_meta")
         # The isotonic calibrators. `.get` default {} for the same reason as
         # `conformal_beta`: absent on every artifact written before this
