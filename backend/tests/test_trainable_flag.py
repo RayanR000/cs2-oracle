@@ -1,6 +1,5 @@
-from tests._orm import Item
+from db.ops_partitions import SPECS
 
 
-def test_item_has_is_trainable_column():
-    assert "is_trainable" in Item.__table__.columns
-    assert Item.__table__.columns["is_trainable"].default.arg == 0
+def test_items_carry_the_is_trainable_column():
+    assert "is_trainable" in SPECS["items"].columns

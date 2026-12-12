@@ -25,10 +25,6 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -38,18 +34,15 @@ from scripts.forecast_prices import (
     run_forecast,
 )
 
-from tests._orm import Base, Item, ItemForecast
+from tests._rows import Item, PartitionSession
 
 
 @pytest.fixture
-def session():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
+def session(ops, allow_closed_writes):
+    db = PartitionSession()
     db.add(Item(id=1, item_id="ak", name="ak", type="skin"))
     db.commit()
     yield db
-    engine.dispose()
 
 
 @pytest.fixture
@@ -116,13 +109,6 @@ def test_the_config_reaches_the_partitions(session, ops):
     df = _stored(ops)
     assert df["model_version"].tolist() == ["lgbm-v3"]
     assert df["model_config"].tolist() == ["global-only"]
-
-
-def test_the_config_column_is_deliberately_not_on_the_db_model(session):
-    """Prod's schema runs behind the migrations, so a new column is a live
-    hazard for a field nothing served reads. If this ever moves, it needs a
-    migration AND a catalog check, not just a model attribute."""
-    assert "model_config" not in {c.name for c in sa_inspect(ItemForecast).columns}
 
 
 def test_the_config_label_is_observed_not_assumed():

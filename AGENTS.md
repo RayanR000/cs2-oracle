@@ -56,7 +56,7 @@ Backend, from `backend/`, through the venv (`venv/bin/python`, Python 3.13 local
 - **There is no production database.** Postgres/Supabase was retired in Phase 4
   (`docs/changelog/2026-11-22-engine-deleted.md`): state lives in the Parquet partitions
   of the data repo, read through `db/ops_store.py` and written through `db/ops_partitions.py`.
-  `database.py` is only the ORM schema that tests build in SQLite. A script that needs
+  `database.py` is gone; tests seed and read the partitions through `tests/_rows.py`. A script that needs
   `SessionLocal`, `DATABASE_URL` or an Alembic revision is stale.
 - **`--predict-only` does not retrain.** It used to: `check_concept_drift` ran against a
   hardcoded 60% floor above the model's measured 46.7–50.8% DA, so drift fired every run

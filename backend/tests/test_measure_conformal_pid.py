@@ -285,15 +285,9 @@ def _seeded_session():
     so the single 10-23 read would have raised before scoring anything."""
     import datetime as dt
 
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
-    from sqlalchemy.pool import StaticPool
+    from tests._rows import ForecastOutcome, Item, ItemForecast, PartitionSession
 
-    from tests._orm import Base, ForecastOutcome, Item, ItemForecast
-
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    s = sessionmaker(bind=engine)()
+    s = PartitionSession()
     s.add(
         Item(
             id=1,
@@ -336,21 +330,17 @@ def _seeded_session():
         )
     s.commit()
 
-    return s, engine
+    return s
 
 
 def test_load_prod_panel_runs_against_the_real_schema():
     """Both queries against the ops partitions, mirrored from tables built from the ORM. The
     prior-row read selected `predicted_price_*` from item_forecasts, whose columns are
     `price_low/mid/high`, so the single 10-23 read would have raised before scoring anything."""
-    s, engine = _seeded_session()
+    _seeded_session()
     from db import ops_store
 
-    from tests._ops_mirror import mirror_session_to_ops
-
-    mirror_session_to_ops(s)
     panel = mcp.load_prod_panel(ops_store.reader(("item_forecasts", "forecast_outcomes", "items")))
 
     assert len(panel) == 2
     assert panel.sort_values("forecast_date")["prior_width_ratio"].tolist() == [1.0, 1.0]
-    engine.dispose()

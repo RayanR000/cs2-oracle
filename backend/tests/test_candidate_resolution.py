@@ -1,48 +1,22 @@
 from datetime import date, datetime
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 D = date(2026, 9, 1)
 T = datetime(2026, 9, 8, 12, 0, 0)
 
 
-_SESSIONS: list = []
+pytestmark = pytest.mark.usefixtures("allow_closed_writes")
 
 
 def _db():
-    from tests._orm import Base
+    from tests._rows import PartitionSession
 
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
-    _SESSIONS.append(session)
-    return session
-
-
-@pytest.fixture(autouse=True)
-def mirror_latest_session(monkeypatch):
-    """Since Phase 2 PR 2 resolution plans from the partitions: copy the test's SQLite into them
-    before every store read, so these tests keep seeding through the ORM."""
-    import db.ops_store as store
-
-    from tests._ops_mirror import mirror_session_to_ops, write_back
-
-    _SESSIONS.clear()
-    real = store.connect
-
-    def connect(root=None, tables=store.TABLES):
-        if _SESSIONS:
-            mirror_session_to_ops(_SESSIONS[-1], root, tables)
-        return real(root, tables)
-
-    monkeypatch.setattr(store, "connect", connect)
-    write_back(monkeypatch, lambda: _SESSIONS[-1] if _SESSIONS else None)
+    return PartitionSession()
 
 
 def _prod(session, item_id=5, base=40.0, actual=42.0, resolved_at=T):
-    from tests._orm import ForecastOutcome
+    from tests._rows import ForecastOutcome
 
     row = ForecastOutcome(
         forecast_id=999,
@@ -70,7 +44,7 @@ def _prod(session, item_id=5, base=40.0, actual=42.0, resolved_at=T):
 
 
 def _cand(session, item_id=5, component="centre", name="last_price", centre=41.0, low=36.0, high=50.0):
-    from tests._orm import ForecastCandidate
+    from tests._rows import ForecastCandidate
 
     row = ForecastCandidate(
         item_id=item_id,
@@ -105,7 +79,7 @@ def _mature(monkeypatch):
 def test_shared_legs_are_byte_identical(monkeypatch):
     import backtest.candidate_resolution as cr
 
-    from tests._orm import ForecastCandidateOutcome
+    from tests._rows import ForecastCandidateOutcome
 
     session = _db()
     _prod(session)
@@ -128,7 +102,7 @@ def test_shared_legs_are_byte_identical(monkeypatch):
 def test_ranking_rows_store_legs_with_null_metrics(monkeypatch):
     import backtest.candidate_resolution as cr
 
-    from tests._orm import ForecastCandidateOutcome
+    from tests._rows import ForecastCandidateOutcome
 
     session = _db()
     _prod(session)
@@ -148,7 +122,7 @@ def test_ranking_rows_store_legs_with_null_metrics(monkeypatch):
 def test_unresolvable_without_production_or_archive(monkeypatch):
     import backtest.candidate_resolution as cr
 
-    from tests._orm import ForecastCandidateOutcome
+    from tests._rows import ForecastCandidateOutcome
 
     session = _db()
     _cand(session)

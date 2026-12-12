@@ -88,4 +88,4 @@ def test_neither_module_imports_the_database_engine():
 
     for module in (ba, cr):
         source = inspect.getsource(module)
-        assert "SessionLocal" not in source and "from tests._orm import" not in source, module.__name__
+        assert "SessionLocal" not in source and "from tests._rows import" not in source, module.__name__

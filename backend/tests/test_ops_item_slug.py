@@ -15,12 +15,10 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from db.ops_partitions import SPECS
 from scripts.backtest_accuracy import (
     _id_to_slug,
     _store_forecast_outcomes,
@@ -28,22 +26,18 @@ from scripts.backtest_accuracy import (
     _with_item_slug,
 )
 
-from tests._orm import Base, ForecastOutcome, Item
+from tests._rows import ForecastOutcome, Item, PartitionSession
 
 # Since Phase 2 the backtest reads the partitions; mirror each test's SQLite rows into them.
-pytestmark = pytest.mark.usefixtures("ops_mirror")
 
 
 @pytest.fixture
-def session():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
+def session(ops, allow_closed_writes):
+    db = PartitionSession()
     db.add(Item(id=1, item_id="AK-47 | Redline (Field-Tested)", name="ak", type="skin"))
     db.add(Item(id=2, item_id="AWP | Asiimov (Field-Tested)", name="awp", type="skin"))
     db.commit()
     yield db
-    engine.dispose()
 
 
 @pytest.fixture
@@ -123,13 +117,6 @@ def test_stored_outcomes_land_in_parquet_with_a_slug(session, ops):
     }
 
 
-def test_the_db_row_does_not_gain_the_column(session, ops):
-    """Denormalised onto the mirror only — the DB has `items` to join against,
-    and a second copy there would be another thing to keep true."""
-    _store_forecast_outcomes([_outcome(1, 1)])
-    assert not hasattr(session.query(ForecastOutcome).one(), "item_slug")
-
-
 def test_the_frozen_actuals_are_unaffected(session, ops):
     _store_forecast_outcomes([_outcome(1, 1)])
     row = session.query(ForecastOutcome).one()
@@ -202,7 +189,9 @@ def test_the_mirror_projection_carries_every_stored_column():
     """
     from scripts.backtest_accuracy import _outcome_to_mapping
 
-    stored = {c.name for c in ForecastOutcome.__table__.columns}
+    # item_slug is the denormalised mirror column and pg_deleted a tombstone: neither is a stored
+    # verdict column the projection must carry.
+    stored = set(SPECS["forecast_outcomes"].columns) - {"item_slug", "pg_deleted"}
     # Three deliberate omissions, named rather than computed so a NEW column
     # cannot quietly join them:
     #   id            — the surrogate key; the mirror keys on forecast_id.

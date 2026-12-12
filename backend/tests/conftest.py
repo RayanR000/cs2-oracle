@@ -6,11 +6,8 @@ request them by name in their function signature.
 
 import pytest
 from models.forecaster import ItemForecaster
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from tests._orm import Base
+from tests._rows import PartitionSession
 
 
 @pytest.fixture(autouse=True)
@@ -25,29 +22,40 @@ def _hermetic_ops_dir(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture()
-def ops_mirror(request, monkeypatch):
-    """Opt-in: before every ``ops_store.connect``, copy the test's ``session`` into ``OPS_DIR``.
+def allow_closed_writes(monkeypatch):
+    """The tests' dates sit in closed months, so let every partition write touch one."""
+    import db.ops_partitions as parts
 
-    Since Phase 2 the backtest reads the forecast record from the partitions; this keeps tests
-    that seed SQLite through the ORM meaning what they meant. Needs a ``session`` fixture in the
-    module. Tests where the two stores must differ use ``tests._ops_mirror`` directly instead.
+    for name in ("upsert", "replace"):
+        real = getattr(parts, name)
+
+        def write(*args, _real=real, **kwargs):
+            kwargs["allow_closed"] = True
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(parts, name, write)
+
+
+@pytest.fixture()
+def session(allow_closed_writes, monkeypatch):
+    """A `tests._rows.PartitionSession` over the hermetic ops dir.
+
+    `add` + `commit` write the partitions; `query` reads them back, so it also sees what the
+    code under test wrote.
     """
     import db.ops_store as store
 
-    from tests._ops_mirror import mirror_session_to_ops
-
-    session = request.getfixturevalue("session")
+    s = PartitionSession()
     real = store.connect
 
     def connect(root=None, tables=store.TABLES):
-        mirror_session_to_ops(session, root, tables)
+        s.sync()
         return real(root, tables)
 
     monkeypatch.setattr(store, "connect", connect)
-
-    from tests._ops_mirror import write_back
-
-    write_back(monkeypatch, lambda: session)
+    s.sync()
+    yield s
+    s.close()
 
 
 @pytest.fixture(autouse=True)
@@ -80,25 +88,3 @@ def mock_forecaster(tmp_path):
         serving_reads=True,
         model_dir=str(tmp_path / "saved_models"),
     )
-
-
-@pytest.fixture
-def db_session():
-    """In-memory SQLite session with the full ORM schema.
-
-    Creates all tables from ``tests._orm.Base.metadata``, yields a session,
-    and disposes the engine on teardown.
-    """
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
-    session = Session()
-    try:
-        yield session
-    finally:
-        session.close()
-        engine.dispose()

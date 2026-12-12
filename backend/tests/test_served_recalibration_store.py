@@ -11,25 +11,17 @@ import pandas as pd
 import pytest
 from db import ops_partitions, ops_store
 from models import served_recalibration as sr
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from tests._ops_mirror import mirror_session_to_ops
-from tests._orm import Base, ForecastOutcome, Item, ItemForecast
+from tests._rows import ForecastOutcome, Item, ItemForecast
 
 SINCE = "2026-08-01"
 
 
 @pytest.fixture()
-def session():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    s = sessionmaker(bind=engine)()
-    s.add(Item(id=1, item_id="ak", name="ak", type="skin", is_backfilled=1))
-    s.commit()
-    yield s
-    engine.dispose()
+def session(session):
+    session.add(Item(id=1, item_id="ak", name="ak", type="skin", is_backfilled=1))
+    session.commit()
+    return session
 
 
 def _seed(session, n_dates=3, mult=0.5385):
@@ -77,7 +69,6 @@ def _sorted(panel):
 
 def test_store_panel_loads_the_seeded_outcomes(session):
     _seed(session)
-    mirror_session_to_ops(session)
 
     store = sr._load_panel(ops_store.reader(), [7], since=SINCE)
 
@@ -85,7 +76,6 @@ def test_store_panel_loads_the_seeded_outcomes(session):
 
 
 def test_panel_joins_partition_only_forecast_multiplier(session):
-    mirror_session_to_ops(session)
     fid = ops_partitions.READ_ONLY_ID_BASE + 1
     fd = dt.date(2026, 10, 30)
     ops_partitions.upsert(
@@ -133,7 +123,6 @@ def test_panel_joins_partition_only_forecast_multiplier(session):
 
 def test_panel_hides_pg_deleted_outcomes(session):
     _seed(session, n_dates=2)
-    mirror_session_to_ops(session)
     (deleted,) = ops_store.reader(("forecast_outcomes",))("SELECT * FROM forecast_outcomes WHERE forecast_id = 2")
     row = {**deleted._asdict(), "pg_deleted": True}
     ops_partitions.upsert("forecast_outcomes", pd.DataFrame([row]), allow_closed=True)
@@ -144,7 +133,10 @@ def test_panel_hides_pg_deleted_outcomes(session):
 
 
 def test_missing_store_returns_no_factor_and_names_the_store(session, caplog):
-    _seed(session)  # Postgres has the rows; the partitions are empty
+    _seed(session)
+    session.ensure_on_connect = False
+    for table in ("item_forecasts", "forecast_outcomes", "items"):
+        session.remove(table)
 
     with caplog.at_level(logging.WARNING, logger=sr.logger.name):
         assert sr.served_coverage_factors([7], min_dates=1, since=SINCE) == {}
