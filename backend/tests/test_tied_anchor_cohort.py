@@ -120,31 +120,6 @@ def test_an_items_first_observation_is_tied(forecaster):
     assert bool(_row(forecaster.prepare_targets(df, 3), "a", day)[ANCHOR_TIED_COL])
 
 
-def test_the_mask_does_not_move_with_the_label_arm(forecaster, monkeypatch):
-    """`anchor_is_tied` is a property of the PRICE SERIES, not of the label.
-
-    If it followed `LABEL_SMOOTHED_ANCHOR` the control and the arm would be
-    ranked on different populations, which is the failure the cohort exists to
-    prevent.
-    """
-    rng = np.random.default_rng(5)
-    rows = []
-    for i in range(6):
-        price = 10.0 + i
-        for d in range(40):
-            price *= 1.0 + rng.normal(0.0, 0.02)
-            rows.append({"item_id": f"i{i}", "date": date(2026, 1, 1) + timedelta(days=d), "price": price})
-    df = pd.DataFrame(rows)
-
-    monkeypatch.delenv("LABEL_SMOOTHED_ANCHOR", raising=False)
-    off = forecaster.prepare_targets(df, 3)[ANCHOR_TIED_COL].to_numpy()
-    monkeypatch.setenv("LABEL_SMOOTHED_ANCHOR", "1")
-    on = forecaster.prepare_targets(df, 3)[ANCHOR_TIED_COL].to_numpy()
-
-    assert off.any() and not off.all(), "fixture must contain both cohorts"
-    assert np.array_equal(off, on)
-
-
 def test_it_agrees_with_the_replays_definition(forecaster):
     """One population, two readers. `scripts/replay_serving.py` is where every
     2026-08-11 tied/deviating number came from; this is the test that keeps CV's

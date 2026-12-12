@@ -70,16 +70,6 @@ on:
         required: false
         default: false
         type: boolean
-      # Unlike the three above, this arm changes the LABEL, so its CV rank IC is
-      # measured against a different target than the control's and the two may
-      # not be differenced. Set `replay_anchors` when running it -- the replay
-      # scores both artifacts on one basis, and it is the only readable
-      # comparison. See 2026-08-11-the-gap-is-the-anchor-denominator.md.
-      label_smoothed_anchor:
-        description: 'Arm: label divides by the SERVED smoothed anchor (read via replay only)'
-        required: false
-        default: false
-        type: boolean
       # Arm A of the serving-anchor freshness plan, and the mirror image of the
       # one above: it changes the price predict() QUOTES FROM rather than the
       # label. Training is untouched, so this arm is invisible to every CV number
@@ -457,11 +447,6 @@ jobs:
           # feature_native_nan (matched pair); read the
           # effect on dollar error + BAND COVERAGE in the replay step.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          # Changes the LABEL, not the features or the prediction. Every CV
-          # number this run prints -- rank IC, the naive bar, DA -- is measured
-          # against a different target than the control's, so read this arm
-          # through the replay step below and nowhere else.
-          LABEL_SMOOTHED_ANCHOR: ${{ inputs.label_smoothed_anchor && '1' || '0' }}
           # Calibration-only: it moves the residual q_hat is fitted on and
           # nothing the boosters see. Read q_hat off the "Conformal calibration"
           # line; every other number here is arm-invariant.
@@ -534,10 +519,6 @@ jobs:
           # Serving follows meta.json's feature_native_nan; set here for symmetry
           # so a fresh dispatch that has not loaded an artifact serves the arm.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          # Carried for provenance only -- the replay builds its own labels from
-          # the archive and never calls prepare_targets, so the arm cannot reach
-          # the score. That is exactly why it is the referee for this flag.
-          LABEL_SMOOTHED_ANCHOR: ${{ inputs.label_smoothed_anchor && '1' || '0' }}
           # Provenance too, and for a stronger reason: calibration already
           # happened in the step above. The replay serves the q_hat this run
           # produced, so its BAND COVERAGE table is where the arm's effect shows
@@ -608,7 +589,6 @@ jobs:
           CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
           SUPPLY_CHURN_FEATURES: ${{ inputs.supply_churn && '1' || '0' }}
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          LABEL_SMOOTHED_ANCHOR: ${{ inputs.label_smoothed_anchor && '1' || '0' }}
           CONFORMAL_SERVED_BASIS: ${{ inputs.conformal_served_basis && '1' || '0' }}
           SIGMA_EXPONENT: ${{ inputs.sigma_exponent && '1' || '0' }}
           # Same three steps as SIGMA_EXPONENT and for the same reason:
@@ -638,9 +618,6 @@ jobs:
           fi
           if [ "$SUPPLY_CHURN_FEATURES" = "1" ]; then
             arms="${arms:+$arms+}supply_churn"
-          fi
-          if [ "$LABEL_SMOOTHED_ANCHOR" = "1" ]; then
-            arms="${arms:+$arms+}smoothed_label"
           fi
           if [ "$CONFORMAL_SERVED_BASIS" = "1" ]; then
             arms="${arms:+$arms+}served_basis"
@@ -679,7 +656,6 @@ jobs:
             echo
             echo "\`TIER_LEAD_FEATURE=$TIER_LEAD_FEATURE\` "
             echo "\`CROSS_SECTIONAL_RANK=$CROSS_SECTIONAL_RANK\` "
-            echo "\`LABEL_SMOOTHED_ANCHOR=$LABEL_SMOOTHED_ANCHOR\` "
             echo "\`CONFORMAL_SERVED_BASIS=$CONFORMAL_SERVED_BASIS\` "
             echo "\`SERVE_OUTLIER_GATED_ANCHOR=$SERVE_OUTLIER_GATED_ANCHOR\` "
             echo "\`FORCE_HP_SEARCH=$FORCE_HP_SEARCH\` "

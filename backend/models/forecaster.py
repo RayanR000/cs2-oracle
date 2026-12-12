@@ -1372,8 +1372,8 @@ class ItemForecaster:
         exact equality is what was measured and whether the effect is a cliff
         there or monotone in `|p/S - 1|` is not.
 
-        **Arm-invariant.** Reads neither `outlier_gated_anchor_enabled` nor
-        `label_smoothed_anchor_enabled`; two arms must describe one cohort.
+        **Arm-invariant.** Does not read `outlier_gated_anchor_enabled`; two arms
+        must describe one cohort.
 
         A non-positive or missing median yields `clean=False` and a NaN wedge:
         unknown is not clean, the same rule the replay's mask follows.
@@ -1388,39 +1388,6 @@ class ItemForecaster:
             name="anchor_wedge_pct",
         )
         return clean, wedge
-
-    @staticmethod
-    def label_smoothed_anchor_enabled() -> bool:
-        """Whether the LABEL divides by the price `predict` quotes from.
-
-        Off: `prepare_targets` divides by the raw quote observed on the anchor
-        day. That quote is also what `return_1d` and every level feature are
-        built from, so one noisy observation deflates the label and inflates the
-        feature together, and a model that reads the noise scores as if it had
-        read the market.
-
-        On: the denominator is `_smoothed_anchor_prices`' span-bounded median,
-        computed per anchor day -- the same statistic the serving path converts
-        a return-space forecast to dollars with, and one no single quote can
-        move.
-
-        Measured, not hypothesised. The 2026-08-11 serving replay crossed the
-        two axes between the CV label and the served one and found the
-        denominator carries **+0.1398 of the +0.1464 rank IC gap**; the outcome
-        leg carries +0.0251 and the serving transforms none. In CI on a fresh
-        artifact at four non-overlapping anchors the gap is zero (within
-        +/-0.021) on items whose anchor quote already equals its local median
-        and positive in all sixteen deviating cells.
-
-        **A rank IC under this flag is not comparable to one without it.** The
-        two arms are scored against different targets, so the CV number moves
-        for reasons that have nothing to do with forecast quality. Read the arms
-        through `scripts/replay_serving.py`, which scores both on one basis.
-
-        Set LABEL_SMOOTHED_ANCHOR=1. See
-        `docs/changelog/2026-08-11-the-gap-is-the-anchor-denominator.md`.
-        """
-        return os.environ.get("LABEL_SMOOTHED_ANCHOR") == "1"
 
     @staticmethod
     def sigma_exponent_enabled() -> bool:
@@ -1769,8 +1736,7 @@ class ItemForecaster:
         the wedge is 1 and neither term exists.
 
         **Arm-invariant, and it has to stay that way.** This reads the price
-        series only -- never `label_smoothed_anchor_enabled()` or
-        `outlier_gated_anchor_enabled()`. A mask that followed either flag would
+        series only -- never `outlier_gated_anchor_enabled()`. A mask that followed that flag would
         score the control and the arm on different populations, which is the
         exact failure the cohort was introduced to remove.
 
@@ -4884,15 +4850,8 @@ class ItemForecaster:
         df = df.merge(future, on=["item_id", "date"], how="left")
         df = df.drop(columns=["_date_dt"])
 
-        # The denominator, and it is an arm. Both legs of the return use it --
-        # subtracting the raw anchor from a smoothed base would leave the
-        # contamination term `(S - p_raw)/S` in the label, which is the quantity
-        # being removed. See label_smoothed_anchor_enabled().
-        if self.label_smoothed_anchor_enabled():
-            base = self._rolling_anchor_prices(df)
-        else:
-            base = df["price"]
-        base = base.replace(0, np.nan)
+        # The training label divides by the raw quote observed on the anchor day.
+        base = df["price"].replace(0, np.nan)
 
         # Which rows the two bases agree on, computed BEFORE the arm above can
         # matter and independently of it. This travels with the frame so CV can
@@ -4918,12 +4877,12 @@ class ItemForecaster:
         #
         # This is the DENOMINATOR half of the same incoherence
         # `2026-08-11-conformal-centre-follows-serving.md` fixed for the CENTRE.
-        # It is deliberately NOT the `LABEL_SMOOTHED_ANCHOR` arm: that one moves
-        # the training label, which hands the model `p[d]/S[d]` as a factor it
-        # can read at the anchor, and it was measured and rejected
+        # It deliberately does not move the training label: a smoothed label
+        # hands the model `p[d]/S[d]` as a factor it can read at the anchor, and
+        # that was measured and rejected
         # (`2026-08-11-smoothed-anchor-label-measured.md`). q_hat is post-hoc --
         # it changes a band width and nothing the model learns.
-        cal_base = base if self.label_smoothed_anchor_enabled() else self._rolling_anchor_prices(df).replace(0, np.nan)
+        cal_base = self._rolling_anchor_prices(df).replace(0, np.nan)
         df[calibration_target_col(horizon)] = (df[f"target_{horizon}d"] - cal_base) / cal_base * 100
         # Winsorize extreme returns at ±500% to prevent API corruption artifacts
         # from polluting gradient estimates. The audit found 11,044 jumps >1000%,
@@ -10787,13 +10746,6 @@ class ItemForecaster:
             # otherwise byte-identical, so bumping would force a needless
             # retrain on every checkout. See climatology_geometry_matches_code.
             "climatology_shrink_k": int(self.CLIMATOLOGY_SHRINK_K),
-            # Provenance, not a serving switch. `predict` already converts a
-            # return to dollars against the smoothed anchor, so an artifact
-            # trained under this flag is the COHERENT pairing and needs nothing
-            # added back. What the field is for is reading a stored metric: a
-            # rank IC from a run with this on is measured against a different
-            # target than one with it off, and the two must never be differenced.
-            "label_smoothed_anchor": self.label_smoothed_anchor_enabled(),
             "sigma_clip": dict(self.sigma_clip),
             "feature_cols": self.feature_cols,
             "horizon_feature_cols": {str(h): cols for h, cols in self.horizon_feature_cols.items()},
