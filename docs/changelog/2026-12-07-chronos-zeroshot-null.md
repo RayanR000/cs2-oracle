@@ -41,3 +41,9 @@ but its tail calls (p90 8–16% at h=3/7) are wrong and expensive. At h=14/30 it
 
 Verdict `refuted` for zero-shot Chronos at h=3/7/14. Fine-tuning was not run: with a zero-shot
 centre that is a random walk plus noise, there is no signal to amplify.
+
+## Update 2026-12-11
+
+The caveat above held: `aggregator_sync` is exactly flat on 87% of consecutive days. A rerun on the median
+across the seven spot sources, plus a fine-tune, is in `2026-12-11-chronos-finetune-drift-not-skill.md`.
+Zero-shot stays negative (skill -1.42 / -0.06 / -0.04 / -0.06 at h=3/7/14/30 on the 25-date test panel).
