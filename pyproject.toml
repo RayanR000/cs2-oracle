@@ -5,7 +5,6 @@ description = "Calibrated price-range forecasts for the Counter-Strike 2 skin ma
 requires-python = ">=3.11"
 license = "MIT"
 dependencies = [
-    "sqlalchemy>=2.0.30",
     "pydantic-settings==2.1.0",
     "requests>=2.31,<3",
     "brotli>=1.1.0",
@@ -34,6 +33,7 @@ baseline = [
     "statsforecast>=2.0",
 ]
 dev = [
+    "sqlalchemy>=2.0.30",
     "pytest>=7.0",
     "ruff>=0.11.0",
     "pre-commit>=3.0",
@@ -94,11 +94,8 @@ check_untyped_defs = true
 module = [
     "models.forecaster",
     "models.scale_model",
-    "models.tft.trainer",
-    "collectors.data_validation",
     "collectors.pipeline",
     "config",
-    "database",
     "db.parquet",
 ]
 ignore_errors = true

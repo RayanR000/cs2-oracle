@@ -5,11 +5,12 @@ request them by name in their function signature.
 """
 
 import pytest
-from database import Base
 from models.forecaster import ItemForecaster
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
+from tests._orm import Base
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +86,7 @@ def mock_forecaster(tmp_path):
 def db_session():
     """In-memory SQLite session with the full ORM schema.
 
-    Creates all tables from ``database.Base.metadata``, yields a session,
+    Creates all tables from ``tests._orm.Base.metadata``, yields a session,
     and disposes the engine on teardown.
     """
     engine = create_engine(

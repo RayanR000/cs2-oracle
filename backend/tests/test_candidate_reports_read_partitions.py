@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 
 import pytest
-from database import Base, ForecastCandidate, ForecastCandidateOutcome, ForecastOutcome, Item, ItemForecast
 from db import ops_store
 from scripts import centre_promotion_report as centre
 from scripts import ranking_transfer_report as ranking
@@ -14,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from tests._ops_mirror import mirror_session_to_ops
+from tests._orm import Base, ForecastCandidate, ForecastCandidateOutcome, ForecastOutcome, Item, ItemForecast
 
 D0 = date(2026, 10, 1)
 RESOLVED = datetime(2026, 10, 12, 12, 0, 0)

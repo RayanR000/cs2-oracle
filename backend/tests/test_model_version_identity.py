@@ -32,12 +32,13 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from database import Base, Item, ItemForecast
 from scripts.forecast_prices import (
     MODEL_VERSION,
     _write_forecasts,
     run_forecast,
 )
+
+from tests._orm import Base, Item, ItemForecast
 
 
 @pytest.fixture

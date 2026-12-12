@@ -9,7 +9,6 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 import pytest
-from database import Base, Item
 from db import ops_partitions
 from models.forecaster import ItemForecaster
 from sqlalchemy import create_engine
@@ -17,6 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from tests._ops_mirror import mirror_session_to_ops
+from tests._orm import Base, Item
 
 ANCHOR = dt.datetime(2026, 9, 25)
 

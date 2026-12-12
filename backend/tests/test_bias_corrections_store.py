@@ -8,13 +8,13 @@ import datetime as dt
 
 import pandas as pd
 import pytest
-from database import Base, ForecastOutcome
 from models.forecaster import ItemForecaster
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from tests._ops_mirror import mirror_session_to_ops
+from tests._orm import Base, ForecastOutcome
 
 
 @pytest.fixture()

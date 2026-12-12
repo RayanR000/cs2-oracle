@@ -12,7 +12,7 @@ _SESSIONS: list = []
 
 
 def _db():
-    from database import Base
+    from tests._orm import Base
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
@@ -42,7 +42,7 @@ def mirror_latest_session(monkeypatch):
 
 
 def _prod(session, item_id=5, base=40.0, actual=42.0, resolved_at=T):
-    from database import ForecastOutcome
+    from tests._orm import ForecastOutcome
 
     row = ForecastOutcome(
         forecast_id=999,
@@ -70,7 +70,7 @@ def _prod(session, item_id=5, base=40.0, actual=42.0, resolved_at=T):
 
 
 def _cand(session, item_id=5, component="centre", name="last_price", centre=41.0, low=36.0, high=50.0):
-    from database import ForecastCandidate
+    from tests._orm import ForecastCandidate
 
     row = ForecastCandidate(
         item_id=item_id,
@@ -104,7 +104,8 @@ def _mature(monkeypatch):
 
 def test_shared_legs_are_byte_identical(monkeypatch):
     import backtest.candidate_resolution as cr
-    from database import ForecastCandidateOutcome
+
+    from tests._orm import ForecastCandidateOutcome
 
     session = _db()
     _prod(session)
@@ -126,7 +127,8 @@ def test_shared_legs_are_byte_identical(monkeypatch):
 
 def test_ranking_rows_store_legs_with_null_metrics(monkeypatch):
     import backtest.candidate_resolution as cr
-    from database import ForecastCandidateOutcome
+
+    from tests._orm import ForecastCandidateOutcome
 
     session = _db()
     _prod(session)
@@ -145,7 +147,8 @@ def test_ranking_rows_store_legs_with_null_metrics(monkeypatch):
 
 def test_unresolvable_without_production_or_archive(monkeypatch):
     import backtest.candidate_resolution as cr
-    from database import ForecastCandidateOutcome
+
+    from tests._orm import ForecastCandidateOutcome
 
     session = _db()
     _cand(session)

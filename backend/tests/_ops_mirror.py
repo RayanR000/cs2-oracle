@@ -68,8 +68,9 @@ def ops_to_session(session, table: str, root=None) -> None:
     import datetime as dt
     import math
 
-    from database import Base
     from sqlalchemy import Date, DateTime
+
+    from tests._orm import Base
 
     files = ops_partitions.month_files(table, root)
     con = duckdb.connect()

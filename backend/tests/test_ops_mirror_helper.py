@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-from database import Base, ForecastOutcome, Item, ItemForecast
 from db import ops_store
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from tests._ops_mirror import mirror_session_to_ops
+from tests._orm import Base, ForecastOutcome, Item, ItemForecast
 
 
 @pytest.fixture()

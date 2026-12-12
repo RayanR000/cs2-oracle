@@ -72,7 +72,6 @@ jobs:
         run: |
           python -c "
           import config
-          import database
           import models.forecaster
           import models.conformal
           import models.item_parser

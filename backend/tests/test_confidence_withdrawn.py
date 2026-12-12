@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from database import ItemForecast
+from tests._orm import ItemForecast
 
 
 class TestInstrumentSurvives:

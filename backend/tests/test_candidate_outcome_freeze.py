@@ -33,7 +33,7 @@ def timedelta_days(n):
 
 
 def _with_slug(session):
-    from database import Item
+    from tests._orm import Item
 
     session.add(Item(id=5, item_id="slug-5", name="n", type="skin"))
     session.commit()
@@ -41,7 +41,8 @@ def _with_slug(session):
 
 def test_frozen_legs_do_not_move(monkeypatch):
     import backtest.candidate_resolution as cr
-    from database import ForecastCandidateOutcome
+
+    from tests._orm import ForecastCandidateOutcome
 
     session = _db()
     _prod(session)
@@ -50,7 +51,7 @@ def test_frozen_legs_do_not_move(monkeypatch):
     _stub_archive(monkeypatch)
 
     cr.resolve_candidate_outcomes(today=date(2026, 10, 1), archive_dir="unused")
-    from database import ForecastOutcome
+    from tests._orm import ForecastOutcome
 
     session.query(ForecastOutcome).delete()
     _prod(session, actual=99.0)
@@ -62,7 +63,8 @@ def test_frozen_legs_do_not_move(monkeypatch):
 
 def test_reresolve_moves_legs(monkeypatch):
     import backtest.candidate_resolution as cr
-    from database import ForecastCandidateOutcome
+
+    from tests._orm import ForecastCandidateOutcome
 
     session = _db()
     _prod(session)
@@ -71,7 +73,7 @@ def test_reresolve_moves_legs(monkeypatch):
     _stub_archive(monkeypatch)
 
     cr.resolve_candidate_outcomes(today=date(2026, 10, 1), archive_dir="unused")
-    from database import ForecastOutcome
+    from tests._orm import ForecastOutcome
 
     session.query(ForecastOutcome).delete()
     _prod(session, actual=45.0)
@@ -98,7 +100,8 @@ def test_reresolve_rejects_production_mismatch(monkeypatch):
 
 def test_rescore_refreshes_derived_without_the_archive(monkeypatch):
     import backtest.candidate_resolution as cr
-    from database import ForecastCandidateOutcome
+
+    from tests._orm import ForecastCandidateOutcome
 
     session = _db()
     _prod(session)

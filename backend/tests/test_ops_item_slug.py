@@ -21,13 +21,14 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from database import Base, ForecastOutcome, Item
 from scripts.backtest_accuracy import (
     _id_to_slug,
     _store_forecast_outcomes,
     _store_read,
     _with_item_slug,
 )
+
+from tests._orm import Base, ForecastOutcome, Item
 
 # Since Phase 2 the backtest reads the partitions; mirror each test's SQLite rows into them.
 pytestmark = pytest.mark.usefixtures("ops_mirror")
