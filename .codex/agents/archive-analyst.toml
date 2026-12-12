@@ -17,8 +17,7 @@ print(c.sql('''<query>''').df().to_string())
 ```
 
 `duckdb.connect()` with no argument is required. Do not import anything from the backend
-package and do not run project scripts: `backend/.env` points `DATABASE_URL` at production
-Supabase, and importing `database.py` builds a live engine against it.
+package and do not run project scripts: they write to the ops partitions and the archive.
 
 ## Layout
 
