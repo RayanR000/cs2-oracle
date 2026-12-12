@@ -316,8 +316,6 @@ def _feature_group(name: str) -> str:
         )
     ):
         return "price_technicals"
-    if name.startswith("supply_churn"):
-        return "supply_churn"
     if name.startswith("supply_"):
         return "supply_depth"
     # Before the item_identity / temporal prefixes below, none of which can
@@ -497,7 +495,6 @@ class ItemForecaster:
             "social",
             "other",
             "tier_lead",
-            "supply_churn",
         }
     )
     # The tier lead-lag group, gated by tier_lead_enabled() -- the allowlist
@@ -505,10 +502,6 @@ class ItemForecaster:
     # that is allowlisted but never engineered yields columns absent and
     # median-filled to zero (the hazard _skipped_feature_groups documents).
     TIER_LEAD_GROUP = "tier_lead"
-    # Isolated so an A/B admits only the supply-churn magnitude features, not the
-    # dormant supply_depth group's other (live-snapshot) columns. Gated the same
-    # way tier_lead is: the allowlist alone cannot admit it.
-    SUPPLY_CHURN_GROUP = "supply_churn"
     TIER_LEAD_FEATURES = ("tier_lead_return_1d",)
     # Columns the within-date rank transform must not touch, because something
     # other than a booster reads their VALUES.
@@ -619,48 +612,6 @@ class ItemForecaster:
             "volume_price_conf_1d",
         }
     )
-
-    @staticmethod
-    def _supply_churn_features_enabled() -> bool:
-        """Whether the supply-churn (band-width) features reach the trained set.
-
-        Default OFF. Derived from the deep `buff_listing_count` sidecar (BUFF
-        listing counts, 2021-07 -> 2024-02), which is joined today but consumed
-        by no feature. The signal is 2nd-moment: the MAGNITUDE of a day-over-day
-        listing change predicts forward |return| (docs/research/
-        2026-08-17-supply-churn-volatility-signal.md, corr +0.11), where the
-        existing `supply_change_7d` is signed and null for volatility. Populated
-        only over the sidecar's 2021-2024 span — NaN after, so it can be learned
-        on those folds but is not served until the live supply panel is unioned
-        into the sidecar. Set SUPPLY_CHURN_FEATURES=1 to enable.
-        """
-        return os.environ.get("SUPPLY_CHURN_FEATURES") == "1"
-
-    @staticmethod
-    def _compute_supply_churn_features(df: pd.DataFrame) -> pd.DataFrame:
-        """Derive listing-churn magnitude from `buff_listing_count`.
-
-        `supply_churn`     — per-item day-over-day change in log(1 + listings)
-        `supply_churn_abs` — |supply_churn|, the validated volatility predictor
-        `supply_churn_present` — 1 where a positive listing count was joined
-
-        Scale-free by construction (a log-difference). Safe when the sidecar is
-        absent: `buff_listing_count` is created as NaN first, so churn is NaN and
-        the presence flag is 0 for every row, no exception. NaN is read as
-        missing by the model; no fill. The diff is taken within item on a
-        date-sorted frame so a lag never crosses an item boundary.
-        """
-        if "buff_listing_count" not in df.columns:
-            df["buff_listing_count"] = np.nan
-        df = df.sort_values(["item_id", "date"])
-        present = df["buff_listing_count"] > 0
-        df["supply_churn_present"] = (df["buff_listing_count"].notna() & present).astype(int)
-        # A 0 listing count is "no supply observed", not a real level -- masking
-        # it to NaN keeps a 0->N day from manufacturing a huge log jump.
-        loglist = np.log1p(df["buff_listing_count"].where(present))
-        df["supply_churn"] = loglist.groupby(df["item_id"]).diff().astype(np.float32)
-        df["supply_churn_abs"] = df["supply_churn"].abs().astype(np.float32)
-        return df
 
     # Dollar-denominated columns. The target is a PERCENTAGE return, so a
     # feature measured in dollars cannot be a price signal — it can only encode
@@ -895,7 +846,7 @@ class ItemForecaster:
     # pyarrow round-trip on pandas 2.3.3) rather than as a column: the predict
     # frame reaches ~2M rows and copying it to append a constant would double
     # peak memory on the path that already OOMs in CI.
-    ENGINEERED_CACHE_VERSION = 4  # v4: supply_churn_* features off buff_listing_count
+    ENGINEERED_CACHE_VERSION = 4  # v4 (supply-churn columns since removed)
 
     # --- Voted price frame cache ---
     # Bump VOTED_CACHE_VERSION whenever _fetch_voted_price_history or
@@ -2654,8 +2605,6 @@ class ItemForecaster:
         # production build passes compute_volume=False. See engineer_features.
         if compute_volume:
             df = self._compute_volume_features(df, grouped)
-        if self._supply_churn_features_enabled():
-            df = self._compute_supply_churn_features(df)
 
         # Boolean indicators for features with frequent missingness
         df["rsi_missing"] = df["rsi_14"].isna().astype(int)
@@ -4370,7 +4319,6 @@ class ItemForecaster:
     # votes as a price. Local research dataset only; a missing file is a no-op.
     _SIDECARS: ClassVar[dict[str, list[str]]] = {
         "volume-panel.parquet": ["steam_volume", "steam_sale_median"],
-        "supply-history.parquet": ["buff_listing_count"],
     }
 
     def _sidecar_needed(self, fname: str, include_volume_panel: bool) -> bool:
@@ -4385,8 +4333,6 @@ class ItemForecaster:
         """
         if fname == "volume-panel.parquet":
             return include_volume_panel
-        if fname == "supply-history.parquet":
-            return self._supply_churn_features_enabled()
         return True
 
     def _attach_sidecars(self, daily: pd.DataFrame, include_volume_panel: bool = True) -> pd.DataFrame:
@@ -7006,15 +6952,12 @@ class ItemForecaster:
             # Raw sidecar columns from _attach_sidecars. Each maps to
             # _feature_group()'s "other" bucket, which the default
             # allowlist drops -- but an A/B can widen the
-            # allowlist to admit "other", and buff_listing_count has no
-            # gating flag at all (dense in training, NULL at serving:
-            # availability leakage). Only the derived, flag-gated
-            # columns (the volume_* features) may ever be selectable; the raw
-            # sidecar literals must not be. steam_sale_median is the
+            # allowlist to admit "other". Only the derived columns (the
+            # volume_* features) may ever be selectable; the raw sidecar
+            # literals must not be. steam_sale_median is the
             # volume panel's helper price column, not a feature. (The
             # raw "volume" column was already excluded above, alongside
             # "price" -- unrelated to this addition.)
-            "buff_listing_count",
             "steam_sale_median",
             # The clean-cohort mask. `prepare_targets` adds it after
             # this runs and the dtype filter below would drop a bool
@@ -7057,8 +7000,6 @@ class ItemForecaster:
             return set()
         if self.tier_lead_enabled():
             allowlist.add(self.TIER_LEAD_GROUP)
-        if self._supply_churn_features_enabled():
-            allowlist.add(self.SUPPLY_CHURN_GROUP)
         return set(self.ALL_FEATURE_GROUPS) - allowlist - {"other"}
 
     def _reduce_feature_cols(self, df: pd.DataFrame) -> None:
@@ -7078,8 +7019,6 @@ class ItemForecaster:
         allowlist = list(self.FEATURE_GROUP_ALLOWLIST or [])
         if allowlist and self.tier_lead_enabled():
             allowlist.append(self.TIER_LEAD_GROUP)
-        if allowlist and self._supply_churn_features_enabled():
-            allowlist.append(self.SUPPLY_CHURN_GROUP)
 
         def _allow():
             if not allowlist:
