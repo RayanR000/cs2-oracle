@@ -296,29 +296,7 @@ def _gpu_available() -> bool:
         return False
 
 
-# The ByMykel bundle, routed by exact name before any prefix rule can claim it:
-# `item_age_meta_days` would match the "item_age" temporal prefix, `is_meta_*` and
-# `rarity_meta_rank` the item_identity prefixes, and `type_meta_*` the item_metadata
-# one. Declared here rather than on the class because _feature_group is a module
-# function; ItemForecaster.BYMYKEL_META_FEATURES is the same frozenset.
-_BYMYKEL_META_FEATURES = frozenset(
-    {
-        "item_age_meta_days",
-        "item_age_ambiguous",
-        "rarity_meta_rank",
-        "is_meta_stattrak",
-        "is_meta_souvenir",
-        "float_meta_min",
-        "float_meta_max",
-        "type_meta_crate_id",
-        "type_meta_collection_id",
-    }
-)
-
-
 def _feature_group(name: str) -> str:
-    if name in _BYMYKEL_META_FEATURES:
-        return "bymykel_metadata"
     if any(
         name.startswith(p)
         for p in (
@@ -506,8 +484,7 @@ class ItemForecaster:
     # lower-indexed member of a >0.95 pair and index order does not follow
     # group, so set this False to restore the old order if a feature count moves.
     ALLOWLIST_BEFORE_PRUNE = True
-    # Every name _feature_group() can return, minus bymykel_metadata, which is
-    # gated by bymykel_metadata_enabled() rather than by the allowlist alone.
+    # Every name _feature_group() can return.
     ALL_FEATURE_GROUPS = frozenset(
         {
             "price_technicals",
@@ -523,8 +500,8 @@ class ItemForecaster:
             "supply_churn",
         }
     )
-    # The tier lead-lag group, gated by tier_lead_enabled() the way
-    # bymykel_metadata is -- the allowlist alone cannot admit it, because a group
+    # The tier lead-lag group, gated by tier_lead_enabled() -- the allowlist
+    # alone cannot admit it, because a group
     # that is allowlisted but never engineered yields columns absent and
     # median-filled to zero (the hazard _skipped_feature_groups documents).
     TIER_LEAD_GROUP = "tier_lead"
@@ -552,28 +529,6 @@ class ItemForecaster:
     # is a bounded categorical, deliberately kept as one (see the pruning note
     # at :477).
     RANK_TRANSFORM_EXCLUDED = frozenset({"price_tier"})
-    # The ByMykel item-metadata bundle, joined from
-    # price-archive/item-metadata-bymykel.parquet by
-    # scripts/ingest_bymykel_metadata.py. Off by default: the effect is measured
-    # only on a held-out-item CV instrument over an 870-item deep >=$1 universe
-    # (+1.26pp at 7d, +3.72pp at 30d raw labels; null at 3d and 14d), and this
-    # project's record is that such gains need not survive the production retrain
-    # path -- market-relative labels cleared the same harness and were refuted on
-    # their own pre-registered rule the same day. Set BYMYKEL_METADATA=1 to enable.
-    # See docs/changelog/2026-08-06-bymykel-metadata-ingest.md.
-    #
-    # These columns get their OWN group rather than reusing item_identity /
-    # item_metadata / temporal. Those three carry other, separately-refuted
-    # features, so admitting one of them to the allowlist would admit the 2026-07-24
-    # ablation's losers alongside the nine measured columns and make any result
-    # unattributable.
-    # Note `item_age_meta_days` is NOT `item_age_days`. That name is already taken
-    # by a DIFFERENT quantity -- observation date minus the first date in the price
-    # frame (_add_temporal_features) -- where this one is observation date minus the
-    # catalogue first-sale date. Same units, different meaning; sharing the name
-    # would silently overwrite one with the other.
-    BYMYKEL_META_GROUP = "bymykel_metadata"
-    BYMYKEL_META_FEATURES = _BYMYKEL_META_FEATURES
     # Features computed but withheld from training. These are price technicals by
     # name, so the allowlist above would otherwise pull them straight into prod.
     # Volatility-asymmetry and oscillator-divergence primitives (2026-07-26) are
@@ -1065,7 +1020,6 @@ class ItemForecaster:
         # Whether the artifact was trained with BREAK_AWARE_LOOKBACKS; serving
         # follows it. None = older meta.json, does not say.
         self._artifact_break_aware_lookbacks: bool | None = None
-        self._artifact_exceedance_meta: bool | None = None
         # Whether the band was CALIBRATED against the climatology scale. Same
         # matched-pair rule as the exceedance flag above. None = older meta.json.
         self._artifact_climatology_scale: bool | None = None
@@ -1480,36 +1434,13 @@ class ItemForecaster:
         """
         return os.environ.get("EXCEEDANCE_CALIBRATE", "1") != "0"
 
-    @staticmethod
-    def exceedance_meta_enabled() -> bool:
-        """Whether the exceedance head trains on item-metadata features.
-
-        When on, the exceedance classifier receives the bymykel_metadata
-        feature group in addition to the main model's allowlisted groups.
-        Implies BYMYKEL_METADATA=1 (the columns must be engineered).
-        The main model's feature set is unchanged — only the exceedance
-        head widens.  Set EXCEEDANCE_META=1.
-        """
-        return os.environ.get("EXCEEDANCE_META") == "1"
-
     def _exceedance_feature_matrix(
         self,
         train_set: pd.DataFrame,
         feature_cols: list,
     ) -> pd.DataFrame:
-        """Build the exceedance head's feature matrix, optionally wider.
-
-        When exceedance_meta_enabled(), adds bymykel_metadata columns that
-        are present in train_set but excluded from the main allowlist.
-        """
-        if not self.exceedance_meta_enabled():
-            return train_set[feature_cols]
-        meta_cols = [c for c in self.BYMYKEL_META_FEATURES if c in train_set.columns and c not in feature_cols]
-        if not meta_cols:
-            return train_set[feature_cols]
-        cols = list(feature_cols) + sorted(meta_cols)
-        logger.info(f"  Exceedance meta: {len(meta_cols)} extra features ({len(feature_cols)} -> {len(cols)})")
-        return train_set[cols]
+        """The exceedance head's feature matrix: the main model's features."""
+        return train_set[feature_cols]
 
     @staticmethod
     def climatology_scale_enabled() -> bool:
@@ -2865,14 +2796,6 @@ class ItemForecaster:
         return df
 
     @staticmethod
-    def bymykel_metadata_enabled() -> bool:
-        """Whether the ByMykel bundle joins into the feature frame.
-
-        Off by default. See BYMYKEL_META_FEATURES for why.
-        """
-        return os.environ.get("BYMYKEL_METADATA") == "1" or ItemForecaster.exceedance_meta_enabled()
-
-    @staticmethod
     def tier_lead_enabled() -> bool:
         """Whether `tier_lead_return_1d` is engineered and allowlisted.
 
@@ -3012,85 +2935,6 @@ class ItemForecaster:
         if native:
             return X
         return X.fillna(medians)
-
-    def _fetch_bymykel_metadata(self) -> pd.DataFrame:
-        """Load the ByMykel item-metadata bundle, or an empty frame if absent.
-
-        Absent is not an error. `price-archive/` is a gitignored local directory
-        (the durable archive is the separate cs2-oracle-data repo), so a checkout
-        that has never run scripts/ingest_bymykel_metadata.py legitimately has no
-        such file. The feature columns are then simply not added, and the
-        allowlist finds nothing to admit.
-        """
-        if getattr(self, "_bymykel_meta_cache", None) is not None:
-            return self._bymykel_meta_cache
-
-        # Overridable so scripts/paired_retrain_bymykel.py can point a placebo
-        # arm at a permuted copy without a second code path. Unset in production.
-        override = os.environ.get("BYMYKEL_METADATA_PATH")
-        path = (
-            Path(override)
-            if override
-            else Path(__file__).parent.parent.parent / "price-archive" / "item-metadata-bymykel.parquet"
-        )
-        df = pd.DataFrame()
-        if path.exists():
-            try:
-                df = pd.read_parquet(path).rename(columns={"item_slug": "item_id"})
-                logger.info(f"  ByMykel metadata: {len(df):,} items loaded")
-            except Exception as e:
-                logger.warning(f"  Failed to load ByMykel metadata: {e}")
-                df = pd.DataFrame()
-        else:
-            logger.warning(
-                f"  BYMYKEL_METADATA=1 but {path.name} is absent — the nine "
-                f"metadata features will not be added. Run "
-                f"scripts/ingest_bymykel_metadata.py."
-            )
-        self._bymykel_meta_cache = df
-        return df
-
-    def _add_bymykel_metadata_features(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Join the ByMykel bundle and derive per-row catalogue age.
-
-        Age is computed HERE rather than stored, because it is (observation date
-        - first sale date) and so belongs to a row, not an item. A stored "days
-        since sale as of today" column would be the calendar frozen into a
-        per-item constant.
-        """
-        if not self.bymykel_metadata_enabled():
-            return df
-
-        meta = self._fetch_bymykel_metadata()
-        if meta.empty or "item_id" not in meta.columns:
-            return df
-
-        meta = meta.drop_duplicates(subset=["item_id"]).set_index("item_id")
-        aligned = meta.reindex(df["item_id"].to_numpy())
-
-        if "item_age_first_sale_date" in aligned.columns:
-            obs = pd.to_datetime(pd.Series(df["date"].to_numpy()))
-            first_sale = pd.to_datetime(pd.Series(aligned["item_age_first_sale_date"].to_numpy()), errors="coerce")
-            age = (obs - first_sale).dt.days.to_numpy(dtype=float)
-            # A negative age means the item traded before the catalogue says it
-            # first went on sale: the metadata is wrong for that item, not that
-            # the item is "very new". Null it rather than clip to 0, which would
-            # fabricate a real-looking value at a meaningful boundary.
-            age[age < 0] = np.nan
-            df["item_age_meta_days"] = age
-
-        for col in self.BYMYKEL_META_FEATURES:
-            if col == "item_age_meta_days" or col not in aligned.columns:
-                continue
-            # float64, not the source Int64. _select_feature_cols keeps a column
-            # only if its dtype is in (float64, float32, int64, int, float), and
-            # pandas' nullable Int64 is none of those — leaving it would drop the
-            # column silently, which reads exactly like a null result.
-            df[col] = pd.to_numeric(aligned[col].to_numpy(), errors="coerce").astype(np.float64)
-
-        present = sorted(c for c in self.BYMYKEL_META_FEATURES if c in df.columns)
-        logger.info(f"  ByMykel metadata features added: {len(present)} ({', '.join(present)})")
-        return df
 
     def _fetch_supply_metadata(self) -> pd.DataFrame:
         """Load supply-side metadata (rarity, weapon_type) from Parquet.
@@ -4633,7 +4477,6 @@ class ItemForecaster:
         # _feature_group assigns the supply-side columns to item_identity.
         if "item_identity" not in skip:
             df = self._add_supply_side_features(df)
-        df = self._add_bymykel_metadata_features(df)
         return df
 
     # ------------------------------------------------------------------
@@ -6551,13 +6394,6 @@ class ItemForecaster:
             # Replace INF with NaN before imputation (division-by-zero artifacts)
             X_train_pre = train_set[self.feature_cols].replace([np.inf, -np.inf], np.nan)
             feature_medians = X_train_pre.median()
-            if self.exceedance_meta_enabled():
-                meta_cols = [
-                    c for c in self.BYMYKEL_META_FEATURES if c in train_set.columns and c not in self.feature_cols
-                ]
-                if meta_cols:
-                    meta_medians = train_set[meta_cols].replace([np.inf, -np.inf], np.nan).median()
-                    feature_medians = pd.concat([feature_medians, meta_medians])
             self.feature_medians = feature_medians
             X_train = self._impute_features(X_train_pre, feature_medians)
             y_train = train_set[f"target_return_{horizon}d"]
@@ -7219,8 +7055,6 @@ class ItemForecaster:
         allowlist = set(self.FEATURE_GROUP_ALLOWLIST or [])
         if not allowlist:
             return set()
-        if self.bymykel_metadata_enabled():
-            allowlist.add(self.BYMYKEL_META_GROUP)
         if self.tier_lead_enabled():
             allowlist.add(self.TIER_LEAD_GROUP)
         if self._supply_churn_features_enabled():
@@ -7242,8 +7076,6 @@ class ItemForecaster:
         restores the old order.
         """
         allowlist = list(self.FEATURE_GROUP_ALLOWLIST or [])
-        if allowlist and self.bymykel_metadata_enabled():
-            allowlist.append(self.BYMYKEL_META_GROUP)
         if allowlist and self.tier_lead_enabled():
             allowlist.append(self.TIER_LEAD_GROUP)
         if allowlist and self._supply_churn_features_enabled():
@@ -8088,22 +7920,15 @@ class ItemForecaster:
         """
         found = meta.get("model_artifact_version")
         if found == self.MODEL_ARTIFACT_VERSION:
-            # Same version, but the ByMykel bundle changes the feature SET
-            # without changing the meaning of any persisted field, so the
-            # version alone cannot catch it. A booster trained with the nine
-            # columns, loaded with the flag off, would be scored against a
-            # feature matrix that no longer has them -- a train/serve mismatch
-            # of exactly the kind the v3 and v4 bumps exist to prevent.
-            saved = bool(meta.get("bymykel_metadata", False))
-            if saved != self.bymykel_metadata_enabled():
+            # Same version, but an artifact trained with the (since removed)
+            # ByMykel metadata columns needs a feature matrix this code can no
+            # longer build, so the version alone cannot catch it.
+            if bool(meta.get("bymykel_metadata", False)):
                 raise IncompatibleModelArtifact(
-                    f"saved model artifact was trained with "
-                    f"BYMYKEL_METADATA={'1' if saved else '0'} but this process "
-                    f"has it {'on' if self.bymykel_metadata_enabled() else 'off'}. "
-                    f"The feature set differs by the nine ByMykel metadata "
-                    f"columns, so loading it would serve a booster against a "
-                    f"feature matrix it was not trained on. Retrain, or match "
-                    f"the flag."
+                    "saved model artifact was trained with the ByMykel metadata "
+                    "columns (BYMYKEL_METADATA=1), which this code no longer "
+                    "builds, so loading it would serve a booster against a "
+                    "feature matrix it was not trained on. Retrain."
                 )
             return
         raise IncompatibleModelArtifact(
@@ -10503,11 +10328,6 @@ class ItemForecaster:
 
         meta = {
             "model_artifact_version": self.MODEL_ARTIFACT_VERSION,
-            # Not folded into the version bump: with the flag off the feature set
-            # is byte-identical to v5, so bumping would force every checkout into
-            # a needless retrain for a change none of them enabled. Checked
-            # separately instead — see _check_artifact_version.
-            "bymykel_metadata": self.bymykel_metadata_enabled(),
             # Recorded so the predict path can follow the artifact instead of the
             # environment (see _tier_lead_served). Not part of
             # MODEL_ARTIFACT_VERSION for the same reason bymykel_metadata is not:
@@ -10529,7 +10349,6 @@ class ItemForecaster:
             # Whether price-technical features spanning a source break were
             # NaN'd; serving follows it (see _break_aware_lookbacks_served).
             "break_aware_lookbacks": self.break_aware_lookbacks_enabled(),
-            "exceedance_meta": self.exceedance_meta_enabled(),
             # The isotonic map raw p -> calibrated p per horizon, fitted on
             # the CV path's out-of-fold (p, y) pairs, plus the Brier/ECE
             # before/after report. The disclosed exceed_p serves THROUGH the
@@ -10684,7 +10503,6 @@ class ItemForecaster:
         self._artifact_feature_native_nan = meta.get("feature_native_nan")
         self._artifact_break_aware_lookbacks = meta.get("break_aware_lookbacks")
         self._artifact_break_dates = frozenset(date.fromisoformat(s) for s in meta.get("break_dates", []))
-        self._artifact_exceedance_meta = meta.get("exceedance_meta")
         # The isotonic calibrators. `.get` default {} for the same reason as
         # `conformal_beta`: absent on every artifact written before this
         # existed, and absence means "serve the raw head output" through
