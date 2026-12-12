@@ -23,7 +23,7 @@ print(c.sql('''<query>''').df().to_string())
 
 `duckdb.connect()` with no argument is required. Do not import anything from the backend
 package and do not run project scripts: a script can write the partitions, and this agent is
-read-only. (There is no database since Phase 4; the ORM schema lives in `backend/tests/_orm.py`, test-only.)
+read-only. (There is no database since Phase 4; tests seed and read the partitions through `backend/tests/_rows.py`.)
 
 ## Layout
 

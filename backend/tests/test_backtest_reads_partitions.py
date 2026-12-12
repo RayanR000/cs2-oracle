@@ -7,23 +7,11 @@ from datetime import date, timedelta
 import pandas as pd
 import pytest
 from db import ops_partitions
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from tests._ops_mirror import mirror_session_to_ops
-from tests._orm import Base, ForecastOutcome, Item, ItemForecast
+from tests._rows import ForecastOutcome, Item, ItemForecast
 
 # An open month, so the backtest's own partition writes are not refused as closed.
 DAY = date.today() - timedelta(days=10)
-
-
-@pytest.fixture()
-def session():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    yield sessionmaker(bind=engine)()
-    engine.dispose()
 
 
 def _seed(session, n=3, in_interval=1):
@@ -78,9 +66,6 @@ def test_the_scoring_panel_reads_the_partitions_not_postgres(session):
     from scripts import backtest_accuracy as ba
 
     _seed(session)
-    mirror_session_to_ops(session)
-    session.query(ForecastOutcome).delete()
-    session.commit()
     assert _panel_n(ba._records_from_frozen_outcomes(ba._panel_read())) == 3
 
 
@@ -88,7 +73,6 @@ def test_an_outcome_postgres_deleted_is_not_scored(session):
     from scripts import backtest_accuracy as ba
 
     _seed(session, n=1)
-    mirror_session_to_ops(session)
     ops_partitions.upsert(
         "forecast_outcomes",
         pd.DataFrame([{"forecast_id": 101, "item_id": 1, "forecast_date": DAY, "horizon_days": 3, "pg_deleted": True}]),
@@ -100,9 +84,6 @@ def test_id_to_slug_reads_items_from_the_store(session):
     from scripts import backtest_accuracy as ba
 
     _seed(session, n=2)
-    mirror_session_to_ops(session)
-    session.query(Item).delete()
-    session.commit()
     assert ba._id_to_slug(ba._store_read("items")) == {1: "item_1", 2: "item_2"}
 
 
@@ -110,23 +91,17 @@ def test_the_verdict_refresh_reads_the_partitions(session):
     from scripts import backtest_accuracy as ba
 
     _seed(session, n=1, in_interval=0)  # 3.3 is inside [2.5, 3.6]: the stored 0 is stale
-    mirror_session_to_ops(session)
     assert ba._refresh_verdict_columns() == 1
-    assert session.query(ForecastOutcome).one().in_interval == 0  # Postgres is never written
     (row,) = ba._store_read("forecast_outcomes")("SELECT in_interval FROM forecast_outcomes")
     assert row.in_interval == 1
     # The partitions now agree with current scoring, so a second run finds nothing to do.
     assert ba._refresh_verdict_columns() == 0
 
 
-def test_rescore_scores_from_the_partitions_when_postgres_lacks_the_rows(session):
+def test_rescore_scores_from_the_partitions(session):
     from scripts import backtest_accuracy as ba
 
     _seed(session)
-    mirror_session_to_ops(session)
-    session.query(ForecastOutcome).delete()
-    session.query(ItemForecast).delete()
-    session.commit()
     results = ba.backtest_forecasts(today=DAY + timedelta(days=5), rescore=True)
     assert any(r["sample_count"] == 3 for r in results)
 

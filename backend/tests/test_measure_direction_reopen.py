@@ -299,16 +299,10 @@ def test_main_is_void_when_a_scorer_constant_drifted(monkeypatch, caplog):
 def test_load_records_scores_the_partitions(monkeypatch):
     """The real loader, not an injected one: since #122 the scorer takes a `sql -> rows` reader,
     and a loader that still passed a Session raised before reading anything."""
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
-    from sqlalchemy.pool import StaticPool
 
-    from tests._ops_mirror import mirror_session_to_ops
-    from tests._orm import Base, ForecastOutcome, Item, ItemForecast
+    from tests._rows import ForecastOutcome, Item, ItemForecast, PartitionSession
 
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
+    session = PartitionSession()
     day = date.today() - timedelta(days=10)
     for k, horizon in ((1, 3), (2, 7), (3, 7)):
         session.add(Item(id=k, item_id=f"item_{k}", name=f"item {k}", type="skin"))
@@ -346,9 +340,7 @@ def test_load_records_scores_the_partitions(monkeypatch):
             )
         )
     session.commit()
-    mirror_session_to_ops(session)
     session.close()
-    engine.dispose()
 
     by_horizon = mdr.load_records()
     assert {h: len(v) for h, v in by_horizon.items()} == {3: 1, 7: 2}

@@ -11,31 +11,22 @@ import pandas as pd
 import pytest
 from db import ops_partitions
 from models.forecaster import ItemForecaster
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from tests._ops_mirror import mirror_session_to_ops
-from tests._orm import Base, Item
+from tests._rows import Item
 
 ANCHOR = dt.datetime(2026, 9, 25)
 
 
 @pytest.fixture()
-def session():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    s = sessionmaker(bind=engine)()
-    s.add(Item(id=1, item_id="a", name="a", type="skin", is_backfilled=1))
-    s.add(Item(id=2, item_id="b", name="b", type="skin", is_backfilled=1))
-    s.commit()
-    yield s
-    engine.dispose()
+def session(session):
+    session.add(Item(id=1, item_id="a", name="a", type="skin", is_backfilled=1))
+    session.add(Item(id=2, item_id="b", name="b", type="skin", is_backfilled=1))
+    session.commit()
+    return session
 
 
 @pytest.fixture()
 def forecaster(session):
-    mirror_session_to_ops(session, tables=("items",))  # the slug map's catalog (Phase 2 PR 5)
     f = ItemForecaster.__new__(ItemForecaster)
     f.serving_reads = True
     f._now = lambda: ANCHOR
@@ -97,7 +88,9 @@ def test_prior_fetch_respects_the_replay_anchor(forecaster):
     assert out["mid_ret"][0] == pytest.approx(10.0)
 
 
-def test_missing_store_skips_the_blend_loudly(forecaster, capsys):
+def test_missing_store_skips_the_blend_loudly(forecaster, session, capsys):
+    session.ensure_on_connect = False
+    session.remove("item_forecasts")
     out = forecaster._fetch_prior_forecasts(np.array(["a", "b"]), 3)
 
     assert not out["mask"].any()

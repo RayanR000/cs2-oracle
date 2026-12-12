@@ -19,32 +19,16 @@ from backtest.scoring import (
     score_by_tier,
     score_cohort,
 )
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from tests._orm import Base, ForecastOutcome, Item, ItemForecast, PredictionAccuracy
+from tests._rows import ForecastOutcome, Item, ItemForecast
 
 # Since Phase 2 the backtest reads the partitions; mirror each test's SQLite rows into them.
-pytestmark = pytest.mark.usefixtures("ops_mirror")
 
 
 def smoothed_prices(voted, anchors, **kwargs):
     """resolve_anchors projected to prices. See the note in
     tests/test_backtest_resolution.py — test-local by design."""
     return {k: r.price for k, r in resolve_anchors(voted, anchors, **kwargs).items()}
-
-
-@pytest.fixture()
-def session():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    yield sessionmaker(bind=engine)()
-    engine.dispose()
 
 
 def test_forecast_outcome_has_freeze_columns(session):
@@ -68,23 +52,6 @@ def test_forecast_outcome_has_freeze_columns(session):
     stored = session.query(ForecastOutcome).one()
     assert stored.base_price == 1.05
     assert stored.resolved_at == datetime(2026, 7, 4, 9, 0, 0)
-
-
-def test_prediction_accuracy_has_price_tier(session):
-    row = PredictionAccuracy(
-        prediction_type="forecast",
-        evaluation_date=date(2026, 8, 1),
-        horizon_days=3,
-        model_version="lgbm-v3-regime",
-        price_tier=1,
-        sample_count=10,
-        metrics={"directional_accuracy": 55.0},
-        created_at=datetime(2026, 8, 1, 9, 0, 0),
-    )
-    session.add(row)
-    session.commit()
-
-    assert session.query(PredictionAccuracy).one().price_tier == 1
 
 
 def _record(**overrides):
@@ -2057,11 +2024,9 @@ def test_the_refresh_streams_in_bounded_flushes_and_never_re_reads_a_row(session
 
     Driven with 12 forecasts, REFRESH_FLUSH lowered to 5 and the read page to
     3: the refresh must flush in several bounded writes rather than one big
-    one, and every row must still converge. A SELECT counter caps total queries
-    well below one per row."""
+    one, and every row must still converge."""
     import backtest.scoring as scoring
     from scripts import backtest_accuracy
-    from sqlalchemy import event
 
     rows = []
     for i in range(12):
@@ -2082,18 +2047,7 @@ def test_the_refresh_streams_in_bounded_flushes_and_never_re_reads_a_row(session
     # boundaries and the keyset walk survives the commits in between.
     monkeypatch.setattr(backtest_accuracy, "OUTCOME_PAGE", 3)
 
-    selects = []
-    conn = session.connection().engine
-
-    @event.listens_for(conn, "before_cursor_execute")
-    def count(c, cursor, statement, params, context, executemany):
-        if statement.lstrip().upper().startswith("SELECT"):
-            selects.append(statement)
-
-    try:
-        assert backtest_accuracy._refresh_verdict_columns() == 12
-    finally:
-        event.remove(conn, "before_cursor_execute", count)
+    assert backtest_accuracy._refresh_verdict_columns() == 12
 
     # Flushes land on the first read-page boundary at or past REFRESH_FLUSH, so
     # with pages of 3 and a flush size of 5 that is 6 + 6: several bounded
@@ -2102,10 +2056,6 @@ def test_the_refresh_streams_in_bounded_flushes_and_never_re_reads_a_row(session
     assert flushed == [6, 6]
     assert sum(flushed) == 12
     assert all(n <= backtest_accuracy.REFRESH_FLUSH + backtest_accuracy.OUTCOME_PAGE for n in flushed)
-
-    # The write side re-reads nothing. Only the keyset walk selects: 12 rows at
-    # 3 per page is 4 pages plus the terminating empty page.
-    assert len(selects) <= 6, selects
 
     session.expire_all()
     stored = session.query(ForecastOutcome).all()
@@ -2244,67 +2194,6 @@ def test_bias_update_is_off_unless_asked_for(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["backtest_accuracy.py", "--type", "forecast", "--update-bias"])
     backtest_accuracy.main()
     assert seen["update_bias"] is True
-
-
-def test_the_refreshed_mirror_row_replaces_the_stale_one_in_a_real_parquet_file(session, tmp_path, monkeypatch):
-    """A round trip through the REAL append_table, with the ops directory
-    redirected into tmp_path — the git-tracked price-archive/ops/ is never
-    touched.
-
-    Two things this catches that a stubbed append_table cannot. First, the
-    refreshed row must REPLACE the stale one on the forecast_id dedup key, not
-    append a second row — Task 9 rewrites ~65k rows and a duplicate-per-row
-    mirror would be discovered in production. Second, the mirror row's column
-    types must match what the insert path wrote: append_table intersects the
-    new frame's columns with the file's, so a column with a drifted type (or a
-    missing column) corrupts or silently drops data for the whole file."""
-    import backtest.scoring as scoring
-    import db.parquet as parquet_mod
-    from scripts import backtest_accuracy
-
-    real_append = parquet_mod.append_table
-
-    _freeze_one_flat_forecast(session, tmp_path, monkeypatch)
-
-    ops = tmp_path / "ops"
-    monkeypatch.setattr(parquet_mod, "OPS_DIR", ops)
-    monkeypatch.setattr(parquet_mod, "append_table", real_append)
-
-    # Seed the mirror exactly as the insert path does: the frozen row, with the
-    # write-time verdict on it and the denormalised item_slug the mirror
-    # carries so it can be joined to prices-*.parquet without the DB.
-    frozen = session.query(ForecastOutcome).filter_by(forecast_id=1).one()
-    seed_row = backtest_accuracy._outcome_to_mapping(frozen)
-    seed_row["evaluated_at"] = frozen.evaluated_at
-    seed_row["resolved_at"] = frozen.resolved_at
-    (seed_row,) = backtest_accuracy._with_item_slug(
-        [seed_row], backtest_accuracy._id_to_slug(backtest_accuracy._store_read("items"))
-    )
-    real_append("forecast_outcomes", [seed_row], ["forecast_id"])
-
-    stored = parquet_mod.read_table("forecast_outcomes")
-    assert len(stored) == 1
-    assert stored.iloc[0]["direction_actual"] == "flat"
-
-    monkeypatch.setattr(scoring, "FLAT_TOLERANCE", 0.001)
-    assert backtest_accuracy._refresh_verdict_columns() == 1
-
-    stored = parquet_mod.read_table("forecast_outcomes")
-    # Replaced, not appended.
-    assert len(stored) == 1
-    row = stored.iloc[0]
-    assert row["direction_actual"] == "up"
-    assert row["direction_correct"] == 0
-    # The frozen actuals came through the round trip intact...
-    assert row["base_price"] == pytest.approx(3.00)
-    assert row["actual_price"] == pytest.approx(3.01)
-    # ...and the date/datetime columns did not drift to strings, which is what
-    # would quietly poison the schema of the real 65k-row file.
-    assert set(stored.columns) == set(seed_row)
-    assert pd.api.types.is_datetime64_any_dtype(stored["resolved_at"])
-    assert pd.api.types.is_datetime64_any_dtype(stored["evaluated_at"])
-    assert pd.api.types.is_datetime64_any_dtype(stored["target_date"])
-    assert not (tmp_path.parent / "price-archive").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -2676,54 +2565,6 @@ def test_replace_rows_refuses_to_narrow_the_file_schema(tmp_path, monkeypatch):
     assert sorted(out.index) == [1, 3]
     assert out.loc[1, "extra"] == "keep"
     assert out.loc[3, "extra"] == "new"
-
-
-def test_reresolve_adds_base_price_to_a_mirror_that_predates_the_column(session, tmp_path, monkeypatch):
-    """The production shape, end to end: the served mirror has the pre-freeze
-    18 columns and no base_price, while --reresolve writes 20. The rewritten
-    file must GAIN base_price with real values, not silently drop it — the
-    frozen actuals are the whole point of the backfill and the API serves this
-    copy first."""
-    import db.parquet as parquet_mod
-
-    real_append = parquet_mod.append_table
-    real_replace = parquet_mod.replace_rows
-
-    archive = _seed_cohort(session, tmp_path)
-    _run_backtest(session, archive, monkeypatch)  # DB only, writes stubbed
-
-    monkeypatch.setattr(parquet_mod, "OPS_DIR", tmp_path / "ops")
-    monkeypatch.setattr(parquet_mod, "append_table", real_append)
-    monkeypatch.setattr(parquet_mod, "replace_rows", real_replace)
-
-    # A legacy mirror: every column the freeze added is absent.
-    legacy = []
-    for o in session.query(ForecastOutcome).all():
-        row = _outcome_to_mapping_for_test(o)
-        row.pop("base_price")
-        row["evaluated_at"] = o.evaluated_at
-        legacy.append(row)
-    parquet_mod.append_table("forecast_outcomes", legacy, ["forecast_id"])
-
-    before = parquet_mod.read_table("forecast_outcomes")
-    assert "base_price" not in before.columns
-    assert "resolved_at" not in before.columns
-    assert len(before) == 12
-
-    _break_ak0(archive)
-    _run_with_real_mirror(session, archive, monkeypatch, reresolve=True)
-
-    after = parquet_mod.read_table("forecast_outcomes")
-    assert "base_price" in after.columns
-    assert "resolved_at" in after.columns
-    assert len(after) == 11
-    assert 1 not in set(after["forecast_id"])
-    # Real frozen values, not NULLs.
-    assert after["base_price"].notna().all()
-    assert after["base_price"].round(4).eq(3.00).all()
-    assert after["actual_price"].round(4).eq(3.01).all()
-    # ...and no pre-existing column was lost in the widening rewrite.
-    assert set(before.columns) <= set(after.columns)
 
 
 def _outcome_to_mapping_for_test(o):

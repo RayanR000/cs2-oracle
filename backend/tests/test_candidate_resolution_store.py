@@ -11,7 +11,6 @@ import pandas as pd
 import pytest
 from db import ops_partitions, ops_store
 
-from tests._ops_mirror import mirror_session_to_ops
 from tests.test_candidate_outcome_freeze import _stub_archive, _with_slug
 from tests.test_candidate_resolution import D, T, _cand, _db, _prod
 
@@ -81,7 +80,6 @@ def test_plan_resolves_production_matched_candidates(monkeypatch):
     _cand(session)
     _cand(session, component="ranking", name="rank")
     _cand(session, item_id=6, name="archive_leg")  # no production row, no slug: unresolvable
-    mirror_session_to_ops(session)
 
     store_rows, _ = _plan(_store())
 
@@ -93,7 +91,6 @@ def test_plan_resolves_partition_only_candidates(monkeypatch):
     session = _db()
     _with_slug(session)
     _prod(session, base=40.0, actual=42.0)
-    mirror_session_to_ops(session)
     _partition_candidate(HIGH + 3)
 
     rows, stats = _plan(_store())
@@ -109,7 +106,6 @@ def test_plan_skips_candidates_frozen_in_the_partitions(monkeypatch):
     _with_slug(session)
     _prod(session)
     cand = _cand(session)
-    mirror_session_to_ops(session)
     ops_partitions.upsert(
         "forecast_candidate_outcomes",
         pd.DataFrame([{"candidate_id": cand.id, "base_price": 40.0, "actual_price": 42.0, "_part": D}]),
@@ -128,7 +124,6 @@ def test_plan_ignores_pg_deleted_rows(monkeypatch):
     _with_slug(session)
     _prod(session, base=40.0, actual=42.0)
     _cand(session)
-    mirror_session_to_ops(session)
     (prod,) = ops_store.reader(("forecast_outcomes",))("SELECT * FROM forecast_outcomes")
     ops_partitions.upsert(
         "forecast_outcomes", pd.DataFrame([{**prod._asdict(), "pg_deleted": True}]), allow_closed=True
@@ -147,7 +142,6 @@ def test_plan_mismatch_raises(monkeypatch):
     _with_slug(session)
     _prod(session, base=40.0, actual=42.0)
     _cand(session)
-    mirror_session_to_ops(session)
 
     with pytest.raises(RuntimeError, match="mismatch"):
         _plan(_store(), reresolve=True)
@@ -166,12 +160,6 @@ def _partition_outcomes():
     return {int(r.candidate_id): r for r in _store()("SELECT * FROM forecast_candidate_outcomes")}
 
 
-def _pg_outcome_ids(session):
-    from tests._orm import ForecastCandidateOutcome
-
-    return {o.candidate_id for o in session.query(ForecastCandidateOutcome).all()}
-
-
 def _mixed_night(monkeypatch):
     """One ordinary candidate and one partition-only candidate, both mature, sharing production legs."""
     _stub_archive(monkeypatch)
@@ -179,17 +167,15 @@ def _mixed_night(monkeypatch):
     _with_slug(session)
     _prod(session)
     cand = _cand(session)
-    mirror_session_to_ops(session)
     _partition_candidate(HIGH + 3)
     return session, cand
 
 
-def test_every_row_lands_in_the_partitions_and_none_in_postgres(monkeypatch):
+def test_every_row_lands_in_the_partitions(monkeypatch):
     session, cand = _mixed_night(monkeypatch)
 
     stats = _resolve(session)
 
-    assert _pg_outcome_ids(session) == set()
     outcomes = _partition_outcomes()
     assert set(outcomes) == {cand.id, HIGH + 3}
     assert outcomes[HIGH + 3].actual_price == 42.0
@@ -211,7 +197,6 @@ def test_rescore_reads_the_partitions(monkeypatch):
     session = _db()
     _with_slug(session)
     cand = _cand(session, centre=41.0)
-    mirror_session_to_ops(session)
     ops_partitions.upsert(
         "forecast_candidate_outcomes",
         pd.DataFrame(

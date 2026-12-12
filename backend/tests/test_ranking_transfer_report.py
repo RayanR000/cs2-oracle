@@ -84,10 +84,6 @@ def test_thin_dates_dropped_and_counted(tmp_path, monkeypatch):
 
 
 def test_rank_score_stays_shadow_only():
-
-    from tests import _orm as database
-
-    assert "rank_score" not in set(database.ItemForecast.__table__.columns.keys())
     # No public schemas since the API was retired (Phase 4 PR 5); the served store is the
     # item_forecasts partitions, whose schema must not carry it either.
     from db.ops_partitions import SPECS

@@ -31,14 +31,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests._orm import ItemForecast
+from db.ops_partitions import SPECS
 
 
 class TestInstrumentSurvives:
     def test_column_still_exists(self):
         """Dropping it would silently zero ``conf_gap_pp``, which is the only
         measurement that can retire this withdrawal."""
-        assert "confidence" in ItemForecast.__table__.columns
+        assert "confidence" in SPECS["item_forecasts"].columns
 
     def test_daily_run_still_writes_it(self):
         source = (Path(__file__).resolve().parents[1] / "scripts" / "forecast_prices.py").read_text()

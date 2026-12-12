@@ -7,23 +7,9 @@ on. No read twice — one equivalence test instead (docs/specs/2026-10-13-ops-re
 import datetime as dt
 
 import pandas as pd
-import pytest
 from models.forecaster import ItemForecaster
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from tests._ops_mirror import mirror_session_to_ops
-from tests._orm import Base, ForecastOutcome
-
-
-@pytest.fixture()
-def session():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    s = sessionmaker(bind=engine)()
-    yield s
-    engine.dispose()
+from tests._rows import ForecastOutcome
 
 
 def _outcomes(n_dates=24, per_date=6):
@@ -65,7 +51,6 @@ def test_bias_fit_reads_the_partitions(session):
     for r in _outcomes():
         session.add(ForecastOutcome(**r))
     session.commit()
-    mirror_session_to_ops(session)
 
     assert _fit(session)
 

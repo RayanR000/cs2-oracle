@@ -108,7 +108,7 @@ def test_the_gate_is_not_the_ten_percent_outlier_test(forecaster_with_models):
 
 
 def _forecast(item_id, mid, current=10.0, clean=True, direction="up"):
-    from tests._orm import ItemForecast
+    from tests._rows import ItemForecast
 
     return ItemForecast(
         item_id=item_id,
@@ -122,7 +122,7 @@ def _forecast(item_id, mid, current=10.0, clean=True, direction="up"):
 
 
 def _items(ids):
-    from tests._orm import Item
+    from tests._rows import Item
 
     return {i: Item(id=i, name=f"AK-47 | Skin {i}", item_id=f"ak_{i}") for i in ids}
 

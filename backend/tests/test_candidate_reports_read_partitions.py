@@ -8,12 +8,15 @@ import pytest
 from db import ops_store
 from scripts import centre_promotion_report as centre
 from scripts import ranking_transfer_report as ranking
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from tests._ops_mirror import mirror_session_to_ops
-from tests._orm import Base, ForecastCandidate, ForecastCandidateOutcome, ForecastOutcome, Item, ItemForecast
+from tests._rows import (
+    ForecastCandidate,
+    ForecastCandidateOutcome,
+    ForecastOutcome,
+    Item,
+    ItemForecast,
+    PartitionSession,
+)
 
 D0 = date(2026, 10, 1)
 RESOLVED = datetime(2026, 10, 12, 12, 0, 0)
@@ -22,9 +25,7 @@ TABLES = ("item_forecasts", "forecast_outcomes", "forecast_candidates", "forecas
 
 @pytest.fixture()
 def read():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    s = sessionmaker(bind=engine)()
+    s = PartitionSession()
     cid = 0
     for item in (1, 2):
         s.add(Item(id=item, item_id=f"item_{item}", name=f"item {item}", type="skin"))
@@ -94,9 +95,7 @@ def read():
                     )
                 )
     s.commit()
-    mirror_session_to_ops(s)
     yield ops_store.reader(TABLES)
-    engine.dispose()
 
 
 def test_ranking_frame_comes_from_the_partitions(read):
