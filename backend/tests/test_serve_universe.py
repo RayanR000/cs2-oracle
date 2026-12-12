@@ -9,12 +9,13 @@ import datetime as dt
 
 import pandas as pd
 import pytest
-from database import Base, ForecastOutcome, Item, ItemForecast
 from models import serve_universe
 from models.forecaster import ItemForecaster
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
+from tests._orm import Base, ForecastOutcome, Item, ItemForecast
 
 ESTABLISHED = "AK-47 | Redline (Field-Tested)"
 YOUNG_OLD_ENOUGH = "AK-47 | AUTOEXEC (Field-Tested)"

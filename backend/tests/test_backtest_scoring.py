@@ -19,10 +19,11 @@ from backtest.scoring import (
     score_by_tier,
     score_cohort,
 )
-from database import Base, ForecastOutcome, Item, ItemForecast, PredictionAccuracy
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
+from tests._orm import Base, ForecastOutcome, Item, ItemForecast, PredictionAccuracy
 
 # Since Phase 2 the backtest reads the partitions; mirror each test's SQLite rows into them.
 pytestmark = pytest.mark.usefixtures("ops_mirror")

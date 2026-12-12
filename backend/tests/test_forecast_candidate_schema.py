@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 
 def _session():
-    from database import Base
+    from tests._orm import Base
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
@@ -15,7 +15,7 @@ def _session():
 
 
 def _centre(**overrides):
-    from database import ForecastCandidate
+    from tests._orm import ForecastCandidate
 
     payload = dict(
         item_id=1,
@@ -37,7 +37,7 @@ def _centre(**overrides):
 
 
 def _ranking(**overrides):
-    from database import ForecastCandidate
+    from tests._orm import ForecastCandidate
 
     payload = dict(
         item_id=1,
@@ -99,7 +99,7 @@ def test_invalid_centre_ordering_rejected():
 
 
 def test_duplicate_identity_rejected():
-    from database import ForecastCandidate
+    from tests._orm import ForecastCandidate
 
     session = _session()
     session.add(_centre())
@@ -112,7 +112,7 @@ def test_duplicate_identity_rejected():
 
 
 def test_one_to_one_outcome():
-    from database import ForecastCandidateOutcome
+    from tests._orm import ForecastCandidateOutcome
 
     session = _session()
     row = _centre()

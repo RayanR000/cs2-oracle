@@ -1,4 +1,4 @@
-from database import Item
+from tests._orm import Item
 
 
 def test_item_has_is_trainable_column():

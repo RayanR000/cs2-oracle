@@ -65,7 +65,7 @@ def test_writer_receives_no_ranking_field():
 
 def test_public_schemas_carry_no_shadow():
 
-    import database
+    from tests import _orm as database
 
     assert "rank_score" not in set(database.ItemForecast.__table__.columns.keys())
     # No public schemas since the API was retired (Phase 4 PR 5); the served store is the

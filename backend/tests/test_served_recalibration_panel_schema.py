@@ -12,12 +12,13 @@ import datetime as dt
 import numpy as np
 import pytest
 from backtest.scoring import HEADLINE_MIN_TIER
-from database import Base, ForecastOutcome, Item
 from db import ops_store
 from models.served_recalibration import PANEL_COLUMNS, _load_panel
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
+from tests._orm import Base, ForecastOutcome, Item
 
 # Since Phase 2 PR 4 the panel reads the ops partitions; the mirror copies SQLite into them.
 pytestmark = pytest.mark.usefixtures("ops_mirror")
@@ -107,7 +108,7 @@ def test_empty_panel_still_carries_the_derived_column(session):
 
 
 def _forecast(session, fid, *, fd, mult, h=7):
-    from database import ItemForecast
+    from tests._orm import ItemForecast
 
     session.add(
         ItemForecast(

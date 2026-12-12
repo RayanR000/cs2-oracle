@@ -167,7 +167,7 @@ def _partition_outcomes():
 
 
 def _pg_outcome_ids(session):
-    from database import ForecastCandidateOutcome
+    from tests._orm import ForecastCandidateOutcome
 
     return {o.candidate_id for o in session.query(ForecastCandidateOutcome).all()}
 
