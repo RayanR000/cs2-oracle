@@ -44,7 +44,6 @@ re-injected after `/compact` — **read the rule yourself before starting work i
 | `archive-reads` | archive schema, `ingested_at`, ops mirror, nested columns | `db/`, `collectors/`, the Parquet scripts |
 | `item-universe` | universe filter, bid exclusion, phase collapse, voted cache | `models/item_parser.py`, `forecaster.py`, harnesses |
 | `labels-and-embargo` | frozen price runs, the H+13 embargo, walkforward's loader | `models/staleness.py`, `forecaster.py`, forecast/walkforward scripts |
-| `ab-statistics` | paired intervals, `walkforward_records`, why win counts are not tests | `backtest/paired_mde.py`, `ab_test_*.py` |
 | `backtest-scoring` | resolution, maturity, PT test, tiers, staleness bands, actionable | `backtest/`, `backtest_accuracy.py` |
 | `training-budget` | `TRAIN_FEATURE_ROWS`, the seed, `TRAIN_PER_ITEM_ROWS` | `models/forecaster.py`, `forecast_prices.py` |
 
@@ -62,7 +61,7 @@ re-injected after `/compact` — **read the rule yourself before starting work i
   2026-08-13 all thirteen early-stopped on the rows they scored using a trainer production
   abandoned on 2026-08-08. The defects are stacked — embargo, `paired_mde` clustering, two label
   changes, the ≥$1 universe, the trainer — so re-running one harness settles one harness. Don't
-  cite a stored verdict without checking. → `ab-statistics`
+  cite a stored verdict without checking. (the harnesses and their `paired_mde` toolkit were deleted in the 2026-12 cleanup)
 - **The harness family was repinned off `STEAMCOMMUNITY` (2026-08-13); the invariant it broke
   still stands.** `source = 'STEAMCOMMUNITY'` matches **0 rows** in the archive — the values are
   `NULL` (pre-2026, ends 2025-12-31) and thirteen `aggregator_*` feeds. It used to sit inside an
