@@ -644,7 +644,7 @@ class ItemForecaster:
     # The volume-derived subset of SHELVED_FEATURES (see the comment above and
     # tests/test_volume_features_shelved.py) -- every column
     # _compute_volume_features adds. Task 5 recovered a real `volume` column;
-    # VOLUME_FEATURES=1 lets these back into training. Listed exhaustively,
+    # Listed exhaustively,
     # not by prefix, for the same reason as SHELVED_FEATURES itself: the
     # >0.95 correlation prune is data-dependent, so volume_mean_7d and
     # volume_std_60d (which the prune would otherwise drop in favour of their
@@ -667,16 +667,6 @@ class ItemForecaster:
             "volume_price_conf_1d",
         }
     )
-
-    @staticmethod
-    def _volume_features_enabled() -> bool:
-        """Whether the recovered volume columns reach the trained feature set.
-
-        Default OFF: production keeps shelving them per SHELVED_FEATURES'
-        volume comment (the archive's volume was identically 0 from 2026-05
-        through the recovery in Task 5). Set VOLUME_FEATURES=1 to un-shelve.
-        """
-        return os.environ.get("VOLUME_FEATURES") == "1"
 
     @staticmethod
     def _supply_churn_features_enabled() -> bool:
@@ -719,12 +709,6 @@ class ItemForecaster:
         df["supply_churn"] = loglist.groupby(df["item_id"]).diff().astype(np.float32)
         df["supply_churn_abs"] = df["supply_churn"].abs().astype(np.float32)
         return df
-
-    def _active_shelved_features(self) -> frozenset:
-        """SHELVED_FEATURES, minus the volume names when the flag is on."""
-        if self._volume_features_enabled():
-            return self.SHELVED_FEATURES - self.VOLUME_FEATURE_NAMES
-        return self.SHELVED_FEATURES
 
     # Dollar-denominated columns. The target is a PERCENTAGE return, so a
     # feature measured in dollars cannot be a price signal — it can only encode
@@ -2926,7 +2910,7 @@ class ItemForecaster:
         # Volume features
         # =====================================================================
         # All shelved; computed only where a live consumer (supply_to_volume_ratio,
-        # item_volume_vs_market_30d) or VOLUME_FEATURES=1 still reads them. The
+        # item_volume_vs_market_30d) still reads them. The
         # production build passes compute_volume=False. See engineer_features.
         if compute_volume:
             df = self._compute_volume_features(df, grouped)
@@ -4932,9 +4916,8 @@ class ItemForecaster:
         # consumer still does.
         skip = self._skipped_feature_groups() if skip_unused_groups else set()
         # Volume's only live consumers are supply_to_volume_ratio (supply_depth)
-        # and item_volume_vs_market_30d (cross_sectional); VOLUME_FEATURES=1 also
-        # un-shelves it into training. Build it if any of those still needs it.
-        need_volume = self._volume_features_enabled() or "supply_depth" not in skip or "cross_sectional" not in skip
+        # and item_volume_vs_market_30d (cross_sectional). Build it if either is live.
+        need_volume = "supply_depth" not in skip or "cross_sectional" not in skip
         # The price primitives have no reinstate flag; only the full-frame A/B
         # harness (skip_unused_groups=False) reads them.
         need_primitives = not skip_unused_groups
@@ -5662,7 +5645,7 @@ class ItemForecaster:
             df = self._add_tier_lead_features(df)
 
         # Define feature columns (exclude metadata and target columns)
-        self.feature_cols = self._select_feature_cols(df, self.HORIZONS, self._active_shelved_features())
+        self.feature_cols = self._select_feature_cols(df, self.HORIZONS, self.SHELVED_FEATURES)
 
         # Restrict to the allowlisted groups and prune correlated columns,
         # in the cheaper order.
