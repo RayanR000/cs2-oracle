@@ -53,8 +53,6 @@ price-archive/                       (local working copy, NOT the canonical repo
   ├─ volume-YYYY-MM.parquet          — Skinport trade volume (`collectors/sales_volume.py`;
   │                                    `volume-iflow-YYYY-MM` exists only in dormant iflow staging)
   ├─ volume-panel.parquet            — sidecar: steam_volume, steam_sale_median (`ingest_volume_panel.py`)
-  ├─ bid-panel.parquet               — sidecar: buff_bid (`build_bid_panel.py`)
-  ├─ stattrak-panel.parquet          — sidecar: st_premium (`build_stattrak_panel.py`)
   ├─ event-calendar.parquet          — date-level CS2 event panel (`ingest_steam_news.py`;
   │                                    per-event `event-news.parquet` alongside it in canonical)
   ├─ snapshot-tier-history-through-2026-07-08.csv.gz — one-off tier snapshot; no code reads it

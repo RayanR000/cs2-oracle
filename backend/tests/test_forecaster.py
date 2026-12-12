@@ -992,7 +992,7 @@ class TestFeaturePipeline:
         assert not leaked, f"Shelved features leaked into training: {sorted(leaked)}"
         # Since 2026-08-17 the volume pipeline and the 2026-07-26 price primitives
         # are not even *computed* on the production build — their only consumers
-        # (supply_depth / cross_sectional / VOLUME_FEATURES) are off here. The
+        # (supply_depth / cross_sectional) are off here. The
         # A/B harness that reads them builds its own frame via
         # engineer_features(skip_unused_groups=False); see
         # test_shelved_compute_skipped_in_prod.py.

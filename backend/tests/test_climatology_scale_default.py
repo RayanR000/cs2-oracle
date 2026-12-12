@@ -33,12 +33,10 @@ def test_default_flags_do_not_trip_the_mutual_exclusion_raise(monkeypatch):
     denominators off — the `_calibrate_conformal` guard predicate is False, so a
     retrain does not die at its first calibration."""
     monkeypatch.delenv("CLIMATOLOGY_SCALE", raising=False)
-    for other in ("LEARNED_SCALE", "SIGMA_EXPONENT", "EXCEEDANCE_SCALE"):
+    for other in ("LEARNED_SCALE", "SIGMA_EXPONENT"):
         monkeypatch.delenv(other, raising=False)
 
-    would_raise = ItemForecaster.climatology_scale_enabled() and (
-        ItemForecaster.sigma_exponent_enabled() or ItemForecaster.exceedance_scale_enabled()
-    )
+    would_raise = ItemForecaster.climatology_scale_enabled() and ItemForecaster.sigma_exponent_enabled()
     assert would_raise is False
 
 
@@ -49,7 +47,7 @@ def test_signed_band_is_absent_from_the_mutual_exclusion_guard():
     message), which is the only place a spurious signed-band clause would break
     the cutover; the wider method legitimately persists `conformal_q_lo/hi`."""
     src = inspect.getsource(ItemForecaster._calibrate_conformal)
-    start = src.index("if self.climatology_scale_enabled() and (")
+    start = src.index("if self.climatology_scale_enabled() and self.sigma_exponent_enabled():")
     guard = src[start : src.index("Pick one.", start)]
     assert "another band-scale flag" in guard  # anchored on the right block
     for signed_symbol in ("band_signed", "band_offsets", "conformal_q_lo", "conformal_q_hi"):

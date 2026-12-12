@@ -55,47 +55,8 @@ on:
         required: false
         default: false
         type: boolean
-      cross_sectional_rank:
-        description: 'Arm: rank-transform features within each date'
-        required: false
-        default: false
-        type: boolean
-      supply_churn:
-        description: 'Arm: add supply_churn_* (|Δlisting| band-width, read on interval coverage/width)'
-        required: false
-        default: false
-        type: boolean
-      naive_init_score:
-        description: 'Arm: boost the q50 from -return_1d (N1)'
-        required: false
-        default: false
-        type: boolean
       feature_native_nan:
         description: 'Arm: leave NaN features for LightGBM native handling (no median impute; deep-review §10.4). Read dollar error + BAND COVERAGE'
-        required: false
-        default: false
-        type: boolean
-      # C2. A within-date lambdarank booster trained ALONGSIDE the q50, read
-      # through the same rank-IC path on the same folds. Unlike the arms above it
-      # needs no paired control: both bars are intra-run and on the CLEAN ANCHOR
-      # cohort -- it must beat naive AND the q50's own ordering, both where
-      # p/S == 1. Read `lr_rank_ic_edge_vs_naive_tied` and
-      # `lr_rank_ic_edge_vs_q50_tied`; PASS needs BOTH > 0. HP mirror the q50's,
-      # so a positive needs FORCE_HP_SEARCH=1 to size. Diagnostic only, no serving
-      # path consumes it. See
-      # docs/specs/2026-08-13-lambdarank-diagnostic-design.md.
-      lambdarank:
-        description: 'Arm: within-date lambdarank ranker (read lr_rank_ic edges on the CLEAN ANCHOR line)'
-        required: false
-        default: false
-        type: boolean
-      # Unlike the three above, this arm changes the LABEL, so its CV rank IC is
-      # measured against a different target than the control's and the two may
-      # not be differenced. Set `replay_anchors` when running it -- the replay
-      # scores both artifacts on one basis, and it is the only readable
-      # comparison. See 2026-08-11-the-gap-is-the-anchor-denominator.md.
-      label_smoothed_anchor:
-        description: 'Arm: label divides by the SERVED smoothed anchor (read via replay only)'
         required: false
         default: false
         type: boolean
@@ -112,26 +73,6 @@ on:
       # that cannot move.
       serve_outlier_gated_anchor:
         description: 'Arm: serve the RAW quote unless it deviates >10% (read on dollar error only)'
-        required: false
-        default: false
-        type: boolean
-      # The band's width, and the only arm here that touches neither the
-      # features, nor the label, nor the prediction. It moves which realised
-      # return `q_hat`'s residual is measured against: the training label
-      # (raw anchor quote) or the smoothed anchor `predict` quotes from and the
-      # backtest scores in.
-      #
-      # Read `q_hat` off the "Conformal calibration" line, arm against control
-      # on the SAME commit. A q_hat differenced across commits or across fold
-      # counts is not a read -- that is exactly what made run 31563209228
-      # unusable, where the arm's 103.70/148.80/205.80/316.96 sat against an
-      # artifact trained three days earlier on 9 folds rather than 8.
-      #
-      # Every other number this job prints is arm-invariant by construction:
-      # the boosters, the folds and the labels are identical, so a rank IC or
-      # DA delta between these two arms is noise in the run, not an effect.
-      conformal_served_basis:
-        description: 'Arm: calibrate q_hat on the SERVED denominator (read q_hat only)'
         required: false
         default: false
         type: boolean
@@ -176,26 +117,6 @@ on:
         required: false
         default: false
         type: boolean
-      # The third band-denominator arm, MUTUALLY EXCLUSIVE with the two above.
-      # It divides by `sigma * sqrt(p_exceed)`, where `p_exceed` is a per-item
-      # binary head's probability the h-day move clears the round-trip cost — a
-      # market-orthogonal magnitude signal, never a directional call (invariant 4).
-      # Like sigma_exponent/learned_scale it changes BOTH the denominator q_hat is
-      # calibrated on and the one `band` multiplies, so the env var must be
-      # identical in every step that calibrates or serves. The calibration
-      # probability is OUT-OF-FOLD: the CV path fits a per-fold head so the p that
-      # scales q_hat never saw the rows it scales.
-      #
-      # Read BAND COVERAGE BY SIGMA in the replay, arm vs control on the SAME
-      # commit and anchors. The offline read predicts the volatile-tail coverage
-      # rises (31-44% -> 47-53%) for ~5-15% more median width; `q_hat` is in the
-      # scale's units and is NOT comparable with a control's — compare coverage and
-      # WIDTH. meta.json carries `exceedance_scale`.
-      exceedance_scale:
-        description: 'Arm: band divides by sigma*sqrt(p_exceed) (excl. sigma_exponent/learned_scale; compare coverage+WIDTH)'
-        required: false
-        default: false
-        type: boolean
       # Like the three band arms above it redefines BOTH the denominator q_hat is
       # calibrated on and the one `band` multiplies, so the env var must be
       # identical in every step that calibrates or serves. The scale is a per-item
@@ -207,24 +128,7 @@ on:
       # and WIDTH on the SERVED panel via replay, arm vs control on the SAME
       # commit/anchors. meta.json carries `climatology_scale`.
       climatology_scale:
-        description: 'Arm: band scale is a per-item climatological dispersion (excl. sigma_exponent/learned_scale/exceedance_scale; compare coverage+WIDTH)'
-        required: false
-        default: false
-        type: boolean
-      # A MODIFIER of climatology_scale, not a fifth denominator: it multiplies
-      # the per-item climatology level by clip(ewm_reactive_fast/ewm_reactive_slow,
-      # 0.5, 2.0) — a short/long date-aware EWMA-vol ratio — so the band flexes
-      # with how recent vol compares to the item's own recent norm. Has NO effect
-      # unless climatology_scale is also on, so dispatch this arm with BOTH set,
-      # and its control with climatology_scale ONLY. Matched pair (folded into
-      # q_hat at fit), so the env var must be identical in the CV and replay
-      # steps. Local calm-anchor A/B (2026-08-20): narrows calm bands ~19% toward
-      # the 80% target and ~neutral on volatile anchors. ⚠️ Prod's clean replay
-      # anchors are all high-volatility, where this is ~neutral by design — read
-      # BAND COVERAGE + WIDTH, and expect the win to show only over calm served
-      # dates, not on this job's anchor set. meta.json carries climatology_reactive.
-      climatology_reactive:
-        description: 'Arm: regime-reactive multiplier ON climatology_scale (set BOTH; compare coverage+WIDTH)'
+        description: 'Arm: band scale is a per-item climatological dispersion (excl. sigma_exponent/learned_scale; compare coverage+WIDTH)'
         required: false
         default: false
         type: boolean
@@ -483,33 +387,11 @@ jobs:
           # oversight. Confirm any positive with FORCE_HP_SEARCH=1 before
           # believing the size of it.
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
-          CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
-          # Adds the isolated supply_churn group (|Δlisting| magnitude off the
-          # buff_listing_count sidecar). A band-WIDTH arm: read interval coverage
-          # and width, not DA. Populated only over the sidecar's 2021-2024 span.
-          SUPPLY_CHURN_FEATURES: ${{ inputs.supply_churn && '1' || '0' }}
-          # N1. Unlike the two above this changes what the boosters PREDICT (a
-          # residual to -return_1d, not a level), so the run logs a warning when
-          # it is on with reused HP. Read `rank_ic_edge` per horizon; the bar is
-          # >= 0, and it is currently negative at all four.
-          NAIVE_INIT_SCORE: ${{ inputs.naive_init_score && '1' || '0' }}
           # Changes what the boosters SEE (NaN vs median-imputed), so it must be
           # set on the training step. Serving follows meta.json's
-          # feature_native_nan (matched pair, like naive_init_score); read the
+          # feature_native_nan (matched pair); read the
           # effect on dollar error + BAND COVERAGE in the replay step.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          # C2. Adds a within-date ranker in the CV path; touches no served
-          # artifact. Read on the CLEAN ANCHOR line's lr_rank_ic edges.
-          LAMBDARANK: ${{ inputs.lambdarank && '1' || '0' }}
-          # Changes the LABEL, not the features or the prediction. Every CV
-          # number this run prints -- rank IC, the naive bar, DA -- is measured
-          # against a different target than the control's, so read this arm
-          # through the replay step below and nowhere else.
-          LABEL_SMOOTHED_ANCHOR: ${{ inputs.label_smoothed_anchor && '1' || '0' }}
-          # Calibration-only: it moves the residual q_hat is fitted on and
-          # nothing the boosters see. Read q_hat off the "Conformal calibration"
-          # line; every other number here is arm-invariant.
-          CONFORMAL_SERVED_BASIS: ${{ inputs.conformal_served_basis && '1' || '0' }}
           # Calibration AND serving: it changes the denominator q_hat is fitted
           # on and the one `band` multiplies, together. That pairing is the whole
           # correctness condition, so this env var must be identical in every
@@ -520,21 +402,10 @@ jobs:
           # the band multiplies, so a step that calibrates or serves
           # without it would pair a learned-scale q_hat with sigma.
           LEARNED_SCALE: ${{ inputs.learned_scale && '1' || '0' }}
-          # Same three steps as SIGMA_EXPONENT/LEARNED_SCALE and for the same
-          # reason: it changes the denominator q_hat is fitted on AND the one the
-          # band multiplies, so a calibrate-or-serve step without it would pair an
-          # exceedance-scale q_hat with plain sigma. Also gates whether the CV path
-          # computes the out-of-fold exceed_p and whether the production head trains.
-          EXCEEDANCE_SCALE: ${{ inputs.exceedance_scale && '1' || '0' }}
           # Same matched-pair discipline: identical in every calibrate/serve step.
           # Serving follows meta.json's climatology_scale, but set it here so a
           # fresh dispatch that has not loaded an artifact still serves the arm.
           CLIMATOLOGY_SCALE: ${{ inputs.climatology_scale && '1' || '0' }}
-          # Matched-pair MODIFIER of climatology_scale: folded into q_hat at fit
-          # and read from the engineered ewm_reactive_* columns at serve, so it
-          # must be identical in the CV and replay steps. No effect unless
-          # CLIMATOLOGY_SCALE is on. meta.json carries climatology_reactive.
-          CLIMATOLOGY_REACTIVE: ${{ inputs.climatology_reactive && '1' || '0' }}
           # Rows per CV fold. Empty means "do not set it", which is what leaves
           # `ItemForecaster.CV_MAX_TRAIN_ROWS` (300,000) in charge -- an empty
           # env var would be read by `int(os.environ.get(...))` and raise, so the
@@ -579,20 +450,9 @@ jobs:
           ENVIRONMENT: production
           DEBUG: false
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
-          CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
-          NAIVE_INIT_SCORE: ${{ inputs.naive_init_score && '1' || '0' }}
           # Serving follows meta.json's feature_native_nan; set here for symmetry
           # so a fresh dispatch that has not loaded an artifact serves the arm.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          # Carried for provenance only -- the replay builds its own labels from
-          # the archive and never calls prepare_targets, so the arm cannot reach
-          # the score. That is exactly why it is the referee for this flag.
-          LABEL_SMOOTHED_ANCHOR: ${{ inputs.label_smoothed_anchor && '1' || '0' }}
-          # Provenance too, and for a stronger reason: calibration already
-          # happened in the step above. The replay serves the q_hat this run
-          # produced, so its BAND COVERAGE table is where the arm's effect shows
-          # up -- but the flag itself does nothing here.
-          CONFORMAL_SERVED_BASIS: ${{ inputs.conformal_served_basis && '1' || '0' }}
           # NOT provenance, and not optional either: the replay builds the band,
           # so it must serve the exponent the artifact was calibrated at. It reads
           # `conformal_beta` from meta.json, so this only matters for a path that
@@ -604,20 +464,10 @@ jobs:
           # the band multiplies, so a step that calibrates or serves
           # without it would pair a learned-scale q_hat with sigma.
           LEARNED_SCALE: ${{ inputs.learned_scale && '1' || '0' }}
-          # NOT provenance: the replay builds the band, so it must serve the same
-          # exceedance scale q_hat was calibrated against. band_scale reads the
-          # served head and follows meta.json's exceedance_scale, but set it here
-          # for symmetry and so a future in-process calibrate cannot mismatch.
-          EXCEEDANCE_SCALE: ${{ inputs.exceedance_scale && '1' || '0' }}
           # Same matched-pair discipline: identical in every calibrate/serve step.
           # Serving follows meta.json's climatology_scale, but set it here so a
           # fresh dispatch that has not loaded an artifact still serves the arm.
           CLIMATOLOGY_SCALE: ${{ inputs.climatology_scale && '1' || '0' }}
-          # Matched-pair MODIFIER of climatology_scale: folded into q_hat at fit
-          # and read from the engineered ewm_reactive_* columns at serve, so it
-          # must be identical in the CV and replay steps. No effect unless
-          # CLIMATOLOGY_SCALE is on. meta.json carries climatology_reactive.
-          CLIMATOLOGY_REACTIVE: ${{ inputs.climatology_reactive && '1' || '0' }}
           # NOT provenance: this is the step the arm acts in. It changes the
           # served `current_price`, which is what the DOLLAR ERROR table below
           # scores -- and what `rankIC` divides by, which is why that column is
@@ -660,29 +510,17 @@ jobs:
         working-directory: ./backend
         env:
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
-          CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
-          SUPPLY_CHURN_FEATURES: ${{ inputs.supply_churn && '1' || '0' }}
-          NAIVE_INIT_SCORE: ${{ inputs.naive_init_score && '1' || '0' }}
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          LAMBDARANK: ${{ inputs.lambdarank && '1' || '0' }}
-          LABEL_SMOOTHED_ANCHOR: ${{ inputs.label_smoothed_anchor && '1' || '0' }}
-          CONFORMAL_SERVED_BASIS: ${{ inputs.conformal_served_basis && '1' || '0' }}
           SIGMA_EXPONENT: ${{ inputs.sigma_exponent && '1' || '0' }}
           # Same three steps as SIGMA_EXPONENT and for the same reason:
           # this changes the denominator q_hat is fitted on AND the one
           # the band multiplies, so a step that calibrates or serves
           # without it would pair a learned-scale q_hat with sigma.
           LEARNED_SCALE: ${{ inputs.learned_scale && '1' || '0' }}
-          EXCEEDANCE_SCALE: ${{ inputs.exceedance_scale && '1' || '0' }}
           # Same matched-pair discipline: identical in every calibrate/serve step.
           # Serving follows meta.json's climatology_scale, but set it here so a
           # fresh dispatch that has not loaded an artifact still serves the arm.
           CLIMATOLOGY_SCALE: ${{ inputs.climatology_scale && '1' || '0' }}
-          # Matched-pair MODIFIER of climatology_scale: folded into q_hat at fit
-          # and read from the engineered ewm_reactive_* columns at serve, so it
-          # must be identical in the CV and replay steps. No effect unless
-          # CLIMATOLOGY_SCALE is on. meta.json carries climatology_reactive.
-          CLIMATOLOGY_REACTIVE: ${{ inputs.climatology_reactive && '1' || '0' }}
           SERVE_OUTLIER_GATED_ANCHOR: ${{ inputs.serve_outlier_gated_anchor && '1' || '0' }}
           FORCE_HP_SEARCH: ${{ inputs.force_hp_search && '1' || '0' }}
         run: |
@@ -695,38 +533,14 @@ jobs:
           # means `bash -e`, under which a bare failing test is a failed step.
           arms=""
           if [ "$TIER_LEAD_FEATURE" = "1" ]; then arms="tier_lead"; fi
-          if [ "$CROSS_SECTIONAL_RANK" = "1" ]; then
-            arms="${arms:+$arms+}xs_rank"
-          fi
-          if [ "$SUPPLY_CHURN_FEATURES" = "1" ]; then
-            arms="${arms:+$arms+}supply_churn"
-          fi
-          if [ "$NAIVE_INIT_SCORE" = "1" ]; then
-            arms="${arms:+$arms+}naive_init"
-          fi
-          if [ "$LAMBDARANK" = "1" ]; then
-            arms="${arms:+$arms+}lambdarank"
-          fi
-          if [ "$LABEL_SMOOTHED_ANCHOR" = "1" ]; then
-            arms="${arms:+$arms+}smoothed_label"
-          fi
-          if [ "$CONFORMAL_SERVED_BASIS" = "1" ]; then
-            arms="${arms:+$arms+}served_basis"
-          fi
           if [ "$SIGMA_EXPONENT" = "1" ]; then
             arms="${arms:+$arms+}sigma_exponent"
           fi
           if [ "$LEARNED_SCALE" = "1" ]; then
             arms="${arms:+$arms+}learned_scale"
           fi
-          if [ "$EXCEEDANCE_SCALE" = "1" ]; then
-            arms="${arms:+$arms+}exceedance_scale"
-          fi
           if [ "$CLIMATOLOGY_SCALE" = "1" ]; then
             arms="${arms:+$arms+}climatology"
-          fi
-          if [ "$CLIMATOLOGY_REACTIVE" = "1" ]; then
-            arms="${arms:+$arms+}reactive"
           fi
           # This one is NOT in meta.json -- it is serving-only, so the artifact
           # cannot describe it and the heading is the record.
@@ -749,11 +563,6 @@ jobs:
             echo "## ${{ matrix.horizon }}d diagnostics — arm: \`${arm}\`"
             echo
             echo "\`TIER_LEAD_FEATURE=$TIER_LEAD_FEATURE\` "
-            echo "\`CROSS_SECTIONAL_RANK=$CROSS_SECTIONAL_RANK\` "
-            echo "\`NAIVE_INIT_SCORE=$NAIVE_INIT_SCORE\` "
-            echo "\`LAMBDARANK=$LAMBDARANK\` "
-            echo "\`LABEL_SMOOTHED_ANCHOR=$LABEL_SMOOTHED_ANCHOR\` "
-            echo "\`CONFORMAL_SERVED_BASIS=$CONFORMAL_SERVED_BASIS\` "
             echo "\`SERVE_OUTLIER_GATED_ANCHOR=$SERVE_OUTLIER_GATED_ANCHOR\` "
             echo "\`FORCE_HP_SEARCH=$FORCE_HP_SEARCH\` "
             echo "\`CV_MAX_TRAIN_ROWS=$CV_MAX_TRAIN_ROWS\`"

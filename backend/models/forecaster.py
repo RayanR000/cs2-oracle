@@ -54,7 +54,6 @@ from models.item_parser import (
 # redundant alias marks intentional re-export so F401 never strips it again
 # (a ruff --fix removed the bare name in 76e462a and broke test collection).
 from models.item_parser import is_phase_collapsed as is_phase_collapsed
-from models.lookback_windows import mask_break_lookbacks
 from models.staleness import stale_run_days
 
 logger = logging.getLogger(__name__)
@@ -296,29 +295,7 @@ def _gpu_available() -> bool:
         return False
 
 
-# The ByMykel bundle, routed by exact name before any prefix rule can claim it:
-# `item_age_meta_days` would match the "item_age" temporal prefix, `is_meta_*` and
-# `rarity_meta_rank` the item_identity prefixes, and `type_meta_*` the item_metadata
-# one. Declared here rather than on the class because _feature_group is a module
-# function; ItemForecaster.BYMYKEL_META_FEATURES is the same frozenset.
-_BYMYKEL_META_FEATURES = frozenset(
-    {
-        "item_age_meta_days",
-        "item_age_ambiguous",
-        "rarity_meta_rank",
-        "is_meta_stattrak",
-        "is_meta_souvenir",
-        "float_meta_min",
-        "float_meta_max",
-        "type_meta_crate_id",
-        "type_meta_collection_id",
-    }
-)
-
-
 def _feature_group(name: str) -> str:
-    if name in _BYMYKEL_META_FEATURES:
-        return "bymykel_metadata"
     if any(
         name.startswith(p)
         for p in (
@@ -338,10 +315,6 @@ def _feature_group(name: str) -> str:
         )
     ):
         return "price_technicals"
-    if name.startswith("supply_churn"):
-        return "supply_churn"
-    if name.startswith("ob_"):
-        return "orderbook"
     if name.startswith("supply_"):
         return "supply_depth"
     # Before the item_identity / temporal prefixes below, none of which can
@@ -508,8 +481,7 @@ class ItemForecaster:
     # lower-indexed member of a >0.95 pair and index order does not follow
     # group, so set this False to restore the old order if a feature count moves.
     ALLOWLIST_BEFORE_PRUNE = True
-    # Every name _feature_group() can return, minus bymykel_metadata, which is
-    # gated by bymykel_metadata_enabled() rather than by the allowlist alone.
+    # Every name _feature_group() can return.
     ALL_FEATURE_GROUPS = frozenset(
         {
             "price_technicals",
@@ -522,87 +494,14 @@ class ItemForecaster:
             "social",
             "other",
             "tier_lead",
-            "supply_churn",
-            "orderbook",
         }
     )
-    # The tier lead-lag group, gated by tier_lead_enabled() the way
-    # bymykel_metadata is -- the allowlist alone cannot admit it, because a group
+    # The tier lead-lag group, gated by tier_lead_enabled() -- the allowlist
+    # alone cannot admit it, because a group
     # that is allowlisted but never engineered yields columns absent and
     # median-filled to zero (the hazard _skipped_feature_groups documents).
     TIER_LEAD_GROUP = "tier_lead"
-    # Isolated so an A/B admits only the supply-churn magnitude features, not the
-    # dormant supply_depth group's other (live-snapshot) columns. Gated the same
-    # way tier_lead is: the allowlist alone cannot admit it.
-    SUPPLY_CHURN_GROUP = "supply_churn"
-    # Steam order-book group (2026-09-08 accuracy note, priority 1/3). Isolated
-    # so an A/B admits only the order-book columns, not the dormant
-    # supply_depth group's snapshot columns. Gated the same way tier_lead is:
-    # default OFF, enabled by ORDERBOOK_FEATURES=1 for the gated evaluation
-    # only. Accumulation is the long pole; nothing trains until the continuity
-    # gate (scripts/check_sidecar_continuity.py) reports enough dates.
-    #
-    # Free-source note: there is no paid book feed. These are ASK-SIDE proxies
-    # derived from the free supply panel's lis-skins ladder (p05/p25 asks,
-    # depth_5/10pct, inflow_24h, age, listing_count), which the doc notes is
-    # "collected but not yet evaluated". Bid-side quantities (spread,
-    # bid/ask imbalance, price impact) have no free source and are NOT
-    # represented here — a null on this group does not test those.
-    ORDERBOOK_GROUP = "orderbook"
-    ORDERBOOK_FEATURES = (
-        "ob_ladder_slope",
-        "ob_depth_concentration",
-        "ob_inflow_log",
-        "ob_age_median",
-        "ob_churn",
-        "ob_turnover",
-        "ob_present",
-    )
     TIER_LEAD_FEATURES = ("tier_lead_return_1d",)
-    # The naive predictor N1 boosts from, negated: the one runnable baseline the
-    # model measurably loses to on rank IC. See naive_init_score_enabled().
-    NAIVE_OFFSET_COL = "return_1d"
-    # Columns the within-date rank transform must not touch, because something
-    # other than a booster reads their VALUES.
-    #
-    # `price_tier` is the whole set and it cost a void A/B arm to find. It is a
-    # feature column, so a transform over feature_cols catches it -- but it is
-    # also the cohort gate: _cv_evaluate_horizon does
-    # `val_df["price_tier"] >= HEADLINE_MIN_TIER` (:6514, :6537) to select the
-    # >=$1 rows, and _fit_direction_classifier takes it as `tier_train` (:4490,
-    # :6490). Ranked into [-1, 1] the mid-rank maximum is 1 - 1/n, so the mask
-    # matches NOTHING: run 31424689196 returned mean_rank_ic,
-    # mean_naive_rank_ic and mean_classifier_acc_ge1 all None while
-    # mean_dir_acc and edge_vs_constant_call -- which are pooled over every tier
-    # -- populated and looked 3-5pp BETTER at all four horizons. A green run
-    # publishing the penny metric as if it were the served one.
-    #
-    # It is also the wrong transform for the column on its own terms: price_tier
-    # is a bounded categorical, deliberately kept as one (see the pruning note
-    # at :477).
-    RANK_TRANSFORM_EXCLUDED = frozenset({"price_tier"})
-    # The ByMykel item-metadata bundle, joined from
-    # price-archive/item-metadata-bymykel.parquet by
-    # scripts/ingest_bymykel_metadata.py. Off by default: the effect is measured
-    # only on a held-out-item CV instrument over an 870-item deep >=$1 universe
-    # (+1.26pp at 7d, +3.72pp at 30d raw labels; null at 3d and 14d), and this
-    # project's record is that such gains need not survive the production retrain
-    # path -- market-relative labels cleared the same harness and were refuted on
-    # their own pre-registered rule the same day. Set BYMYKEL_METADATA=1 to enable.
-    # See docs/changelog/2026-08-06-bymykel-metadata-ingest.md.
-    #
-    # These columns get their OWN group rather than reusing item_identity /
-    # item_metadata / temporal. Those three carry other, separately-refuted
-    # features, so admitting one of them to the allowlist would admit the 2026-07-24
-    # ablation's losers alongside the nine measured columns and make any result
-    # unattributable.
-    # Note `item_age_meta_days` is NOT `item_age_days`. That name is already taken
-    # by a DIFFERENT quantity -- observation date minus the first date in the price
-    # frame (_add_temporal_features) -- where this one is observation date minus the
-    # catalogue first-sale date. Same units, different meaning; sharing the name
-    # would silently overwrite one with the other.
-    BYMYKEL_META_GROUP = "bymykel_metadata"
-    BYMYKEL_META_FEATURES = _BYMYKEL_META_FEATURES
     # Features computed but withheld from training. These are price technicals by
     # name, so the allowlist above would otherwise pull them straight into prod.
     # Volatility-asymmetry and oscillator-divergence primitives (2026-07-26) are
@@ -670,7 +569,7 @@ class ItemForecaster:
     # The volume-derived subset of SHELVED_FEATURES (see the comment above and
     # tests/test_volume_features_shelved.py) -- every column
     # _compute_volume_features adds. Task 5 recovered a real `volume` column;
-    # VOLUME_FEATURES=1 lets these back into training. Listed exhaustively,
+    # Listed exhaustively,
     # not by prefix, for the same reason as SHELVED_FEATURES itself: the
     # >0.95 correlation prune is data-dependent, so volume_mean_7d and
     # volume_std_60d (which the prune would otherwise drop in favour of their
@@ -693,110 +592,6 @@ class ItemForecaster:
             "volume_price_conf_1d",
         }
     )
-
-    @staticmethod
-    def _volume_features_enabled() -> bool:
-        """Whether the recovered volume columns reach the trained feature set.
-
-        Default OFF: production keeps shelving them per SHELVED_FEATURES'
-        volume comment (the archive's volume was identically 0 from 2026-05
-        through the recovery in Task 5). Set VOLUME_FEATURES=1 to un-shelve.
-        """
-        return os.environ.get("VOLUME_FEATURES") == "1"
-
-    @staticmethod
-    def _bid_features_enabled() -> bool:
-        """Whether the recovered bid/ask-spread features reach the trained feature set.
-
-        Default OFF: `buff_bid` is NaN in production until the sidecar (Task 5) is
-        joined, and the feature set is otherwise unchanged. Set BID_FEATURES=1 to
-        enable.
-        """
-        return os.environ.get("BID_FEATURES") == "1"
-
-    @staticmethod
-    def _compute_bid_features(df: pd.DataFrame) -> pd.DataFrame:
-        """Derive bid/ask-spread features from `buff_bid` (Task 5's sidecar join).
-
-        Safe when `buff_bid` is entirely absent: it is created as NaN first, so
-        `bid_present` is 0 for every row and `bid_ask_spread` is NaN, no exception.
-        """
-        if "buff_bid" not in df.columns:
-            df["buff_bid"] = np.nan
-        df["bid_present"] = df["buff_bid"].notna().astype(int)
-        df["bid_ask_spread"] = np.where(df["price"] > 0, (df["price"] - df["buff_bid"]) / df["price"], np.nan)
-        return df
-
-    @staticmethod
-    def _stattrak_feature_enabled() -> bool:
-        """Whether the recovered StatTrak usage-premium feature reaches the trained feature set.
-
-        Default OFF: `st_premium` is NaN in production until the sidecar (Task 5) is
-        joined, and the feature set is otherwise unchanged. Set STATTRAK_FEATURE=1 to
-        enable.
-        """
-        return os.environ.get("STATTRAK_FEATURE") == "1"
-
-    @staticmethod
-    def _compute_stattrak_feature(df: pd.DataFrame) -> pd.DataFrame:
-        """Derive a presence indicator from `st_premium` (Task 5's sidecar join).
-
-        `st_premium` itself is left as-is — NaN is read as missing by the model, no
-        fill applied. Safe when `st_premium` is entirely absent: it is created as NaN
-        first, so `st_premium_present` is 0 for every row, no exception.
-        """
-        if "st_premium" not in df.columns:
-            df["st_premium"] = np.nan
-        df["st_premium_present"] = df["st_premium"].notna().astype(int)
-        return df
-
-    @staticmethod
-    def _supply_churn_features_enabled() -> bool:
-        """Whether the supply-churn (band-width) features reach the trained set.
-
-        Default OFF. Derived from the deep `buff_listing_count` sidecar (BUFF
-        listing counts, 2021-07 -> 2024-02), which is joined today but consumed
-        by no feature. The signal is 2nd-moment: the MAGNITUDE of a day-over-day
-        listing change predicts forward |return| (docs/research/
-        2026-08-17-supply-churn-volatility-signal.md, corr +0.11), where the
-        existing `supply_change_7d` is signed and null for volatility. Populated
-        only over the sidecar's 2021-2024 span — NaN after, so it can be learned
-        on those folds but is not served until the live supply panel is unioned
-        into the sidecar. Set SUPPLY_CHURN_FEATURES=1 to enable.
-        """
-        return os.environ.get("SUPPLY_CHURN_FEATURES") == "1"
-
-    @staticmethod
-    def _compute_supply_churn_features(df: pd.DataFrame) -> pd.DataFrame:
-        """Derive listing-churn magnitude from `buff_listing_count`.
-
-        `supply_churn`     — per-item day-over-day change in log(1 + listings)
-        `supply_churn_abs` — |supply_churn|, the validated volatility predictor
-        `supply_churn_present` — 1 where a positive listing count was joined
-
-        Scale-free by construction (a log-difference). Safe when the sidecar is
-        absent: `buff_listing_count` is created as NaN first, so churn is NaN and
-        the presence flag is 0 for every row, no exception. NaN is read as
-        missing by the model; no fill. The diff is taken within item on a
-        date-sorted frame so a lag never crosses an item boundary.
-        """
-        if "buff_listing_count" not in df.columns:
-            df["buff_listing_count"] = np.nan
-        df = df.sort_values(["item_id", "date"])
-        present = df["buff_listing_count"] > 0
-        df["supply_churn_present"] = (df["buff_listing_count"].notna() & present).astype(int)
-        # A 0 listing count is "no supply observed", not a real level -- masking
-        # it to NaN keeps a 0->N day from manufacturing a huge log jump.
-        loglist = np.log1p(df["buff_listing_count"].where(present))
-        df["supply_churn"] = loglist.groupby(df["item_id"]).diff().astype(np.float32)
-        df["supply_churn_abs"] = df["supply_churn"].abs().astype(np.float32)
-        return df
-
-    def _active_shelved_features(self) -> frozenset:
-        """SHELVED_FEATURES, minus the volume names when the flag is on."""
-        if self._volume_features_enabled():
-            return self.SHELVED_FEATURES - self.VOLUME_FEATURE_NAMES
-        return self.SHELVED_FEATURES
 
     # Dollar-denominated columns. The target is a PERCENTAGE return, so a
     # feature measured in dollars cannot be a price signal — it can only encode
@@ -836,12 +631,7 @@ class ItemForecaster:
         | {f"price_lag_{n}d" for n in (1, 3, 7, 14, 30, 60, 90, 120, 180)}
         | {"price_log", "macd_line", "macd_signal", "macd_histogram", "bb_upper", "bb_lower"}
     )
-    #: Band-scale-only columns: the regime-reactive EWMA vols (CLIMATOLOGY_REACTIVE).
-    #: Engineered so the reactive multiplier can read them, but SHELVED so they
-    #: never reach the boosters (their _feature_group is "other", already outside
-    #: the price_technicals allowlist; shelving is belt-and-suspenders).
-    _REACTIVE_VOL_FEATURES = frozenset({"ewm_reactive_fast", "ewm_reactive_slow"})
-    SHELVED_FEATURES = SHELVED_FEATURES | _DOLLAR_SCALE_FEATURES | _REACTIVE_VOL_FEATURES
+    SHELVED_FEATURES = SHELVED_FEATURES | _DOLLAR_SCALE_FEATURES
     # Directional classifier (2026-07-24): a 3-class (down/flat/up) LightGBM
     # trained on multiclass log-loss — optimizing the served metric directly —
     # supplies the direction + confidence. Quantile models still supply the
@@ -1036,7 +826,7 @@ class ItemForecaster:
     # pyarrow round-trip on pandas 2.3.3) rather than as a column: the predict
     # frame reaches ~2M rows and copying it to append a constant would double
     # peak memory on the path that already OOMs in CI.
-    ENGINEERED_CACHE_VERSION = 4  # v4: supply_churn_* features off buff_listing_count
+    ENGINEERED_CACHE_VERSION = 4  # v4 (supply-churn columns since removed)
 
     # --- Voted price frame cache ---
     # Bump VOTED_CACHE_VERSION whenever _fetch_voted_price_history or
@@ -1145,29 +935,18 @@ class ItemForecaster:
         self.confidence_thresholds: dict[int, dict[str, float]] = {}
         self.feature_medians: pd.Series = pd.Series(dtype=np.float64)
         # What the LOADED artifact was trained with, or None when nothing has
-        # been loaded. Read on the predict path via _tier_lead_served /
-        # _cross_sectional_rank_served so serving follows the artifact rather
+        # been loaded. Read on the predict path via _tier_lead_served so
+        # serving follows the artifact rather
         # than whatever the environment happens to hold; training reads the
         # environment directly. None, not False, so "absent from an older
         # meta.json" is distinguishable from "trained with it off".
         self._artifact_tier_lead: bool | None = None
-        self._artifact_xs_rank: bool | None = None
-        self._artifact_naive_init: bool | None = None
         # Whether the artifact was TRAINED leaving NaN features unfilled for
         # LightGBM's native handling, instead of median-imputing them. Serving
         # must follow the artifact: a model trained on imputed frames learned no
         # NaN default-direction, so serving it with NaN passed through (or vice
         # versa) is a train/serve mismatch. None = older meta.json, does not say.
         self._artifact_feature_native_nan: bool | None = None
-        # Whether the artifact was trained with BREAK_AWARE_LOOKBACKS; serving
-        # follows it. None = older meta.json, does not say.
-        self._artifact_break_aware_lookbacks: bool | None = None
-        # Whether the band was CALIBRATED against sigma * sqrt(p_exceed). Serving
-        # must follow this, not the environment: q_hat and the scale are a matched
-        # pair, so a plain-sigma artifact reloaded with EXCEEDANCE_SCALE=1 in the
-        # env must keep serving plain sigma. None = "older meta.json, does not say".
-        self._artifact_exceedance_scale: bool | None = None
-        self._artifact_exceedance_meta: bool | None = None
         # Whether the band was CALIBRATED against the climatology scale. Same
         # matched-pair rule as the exceedance flag above. None = older meta.json.
         self._artifact_climatology_scale: bool | None = None
@@ -1179,26 +958,12 @@ class ItemForecaster:
         # cache serves the old geometry while looking identical. None = an
         # artifact written before the key existed.
         self._artifact_climatology_shrink_k: int | None = None
-        # Whether the band was CALIBRATED with the regime-reactive multiplier on
-        # top of the climatology scale. Same matched-pair rule; None = older meta.
-        self._artifact_climatology_reactive: bool | None = None
         self._artifact_anomaly_gbm: bool | None = None
-        # The median-price floor the artifact was TRAINED under. Load-bearing
-        # only when the rank transform is on, and then it is load-bearing
-        # absolutely: the transform's output depends on which items are in the
-        # cross-section, and training's is the >= $1 cohort while predict's
-        # frame is every backfilled item. See _reference_cohort_mask.
+        # The median-price floor the artifact was TRAINED under.
         self._artifact_min_median_price: float | None = None
-        self._artifact_cohort_items: int | None = None
         # Set by train() so save_models can record what the frame was built
         # under. Not read on the predict path -- that reads the artifact.
         self._train_min_median_price: float | None = None
-        self._train_cohort_items: int | None = None
-        # Which columns the date-constant skip removed at training. None means
-        # "the artifact does not say"; [] means "nothing was skipped", and the
-        # two are not the same -- see the predict guard.
-        self._artifact_xs_rank_skipped: list[str] | None = None
-        self._train_xs_rank_skipped: list[str] | None = None
         # Conformal calibration per horizon. NOTE: the meaning changed with the
         # minimal model — q_hat is now a DIMENSIONLESS multiplier of the
         # per-item sigma, not a percentage-point addend. Applied as:
@@ -1472,8 +1237,8 @@ class ItemForecaster:
         exact equality is what was measured and whether the effect is a cliff
         there or monotone in `|p/S - 1|` is not.
 
-        **Arm-invariant.** Reads neither `outlier_gated_anchor_enabled` nor
-        `label_smoothed_anchor_enabled`; two arms must describe one cohort.
+        **Arm-invariant.** Does not read `outlier_gated_anchor_enabled`; two arms
+        must describe one cohort.
 
         A non-positive or missing median yields `clean=False` and a NaN wedge:
         unknown is not clean, the same rule the replay's mask follows.
@@ -1488,39 +1253,6 @@ class ItemForecaster:
             name="anchor_wedge_pct",
         )
         return clean, wedge
-
-    @staticmethod
-    def label_smoothed_anchor_enabled() -> bool:
-        """Whether the LABEL divides by the price `predict` quotes from.
-
-        Off: `prepare_targets` divides by the raw quote observed on the anchor
-        day. That quote is also what `return_1d` and every level feature are
-        built from, so one noisy observation deflates the label and inflates the
-        feature together, and a model that reads the noise scores as if it had
-        read the market.
-
-        On: the denominator is `_smoothed_anchor_prices`' span-bounded median,
-        computed per anchor day -- the same statistic the serving path converts
-        a return-space forecast to dollars with, and one no single quote can
-        move.
-
-        Measured, not hypothesised. The 2026-08-11 serving replay crossed the
-        two axes between the CV label and the served one and found the
-        denominator carries **+0.1398 of the +0.1464 rank IC gap**; the outcome
-        leg carries +0.0251 and the serving transforms none. In CI on a fresh
-        artifact at four non-overlapping anchors the gap is zero (within
-        +/-0.021) on items whose anchor quote already equals its local median
-        and positive in all sixteen deviating cells.
-
-        **A rank IC under this flag is not comparable to one without it.** The
-        two arms are scored against different targets, so the CV number moves
-        for reasons that have nothing to do with forecast quality. Read the arms
-        through `scripts/replay_serving.py`, which scores both on one basis.
-
-        Set LABEL_SMOOTHED_ANCHOR=1. See
-        `docs/changelog/2026-08-11-the-gap-is-the-anchor-denominator.md`.
-        """
-        return os.environ.get("LABEL_SMOOTHED_ANCHOR") == "1"
 
     @staticmethod
     def sigma_exponent_enabled() -> bool:
@@ -1567,33 +1299,6 @@ class ItemForecaster:
         return os.environ.get("SIGMA_EXPONENT") == "1"
 
     @staticmethod
-    def exceedance_scale_enabled() -> bool:
-        """Whether the band divides by `sigma * sqrt(p_exceed)` instead of `sigma`.
-
-        `p_exceed` is the per-item exceedance head's probability the h-day move
-        clears the round-trip cost (`self.exceedance_models`) — a magnitude signal,
-        never a directional call (invariant 4). It is passed to conformal as a
-        `learned_scale` ARRAY, so `beta` stays neutral (`resolve_scale` forbids a
-        learned scale beside `beta != 1`) and q_hat is dimensionally tied to the
-        scale, exactly as it is to `beta` under SIGMA_EXPONENT.
-
-        Measured offline against the REAL production scale
-        (`docs/changelog/2026-08-16-exceedance-probability-improves-band-conditional-coverage.md`):
-        at matched 0.80 marginal coverage the plain-sigma band covers the
-        volatile-tail quintile at only 31-44%; `sigma * sqrt(p)` lifts that to
-        47-53% for ~5-15% more median width. It does NOT reach 0.80 (the residual
-        is the trailing-vs-forward volatility gap no in-sample scale closes) and the
-        reallocation is one-sided (it widens hard items without narrowing easy ones).
-
-        Mutually exclusive with LEARNED_SCALE and SIGMA_EXPONENT — three alternative
-        band denominators, not layers (`_calibrate_conformal` raises if combined).
-        Off by default; the served headline stays gated by MIN_HEADLINE_DATES=20.
-        Set EXCEEDANCE_SCALE=1. See
-        docs/plans/2026-08-16-exceedance-band-scale-phase2-plan.md.
-        """
-        return os.environ.get("EXCEEDANCE_SCALE") == "1"
-
-    @staticmethod
     def ranking_head_enabled() -> bool:
         return RANKING_HEAD_ENABLED
 
@@ -1615,19 +1320,12 @@ class ItemForecaster:
 
     @staticmethod
     def exceedance_head_enabled() -> bool:
-        """Whether to TRAIN the exceedance head as a disclosed per-item output,
-        independent of whether the band uses it as a width scale.
+        """Whether to TRAIN the exceedance head as a disclosed per-item output.
 
         The head predicts `P(the h-day move clears the round-trip cost)` — a
-        magnitude signal, never a directional call (invariant 4). Under
-        `EXCEEDANCE_SCALE` the band divides by `sigma * sqrt(p)` and the head is
-        trained for that; but the winning band scale is the climatology one
-        (`CLIMATOLOGY_SCALE`, on by default and mutually exclusive with it), so
-        with the flag off no head is fit and no `exceed_p` is produced at all.
-        This flag decouples the head's COMPUTATION from the band-scale flag, so
-        the probability can be served as its own product signal while the band
-        stays on climatology. `EXCEEDANCE_SCALE` implies it (the scale needs the
-        head). On by default since 2026-09-19 (ad2d43e). Serving emits `exceed_p` whenever a head is present
+        magnitude signal, never a directional call (invariant 4). It is served
+        as its own product signal; the band stays on climatology. On by default
+        since 2026-09-19 (ad2d43e). Serving emits `exceed_p` whenever a head is present
         in the artifact — head presence is self-describing, so the cutover follows
         the artifact with no separate meta flag. Set EXCEEDANCE_HEAD=1. See
         docs/plans/2026-08-16-exceedance-band-scale-phase2-plan.md.
@@ -1652,46 +1350,13 @@ class ItemForecaster:
         """
         return os.environ.get("EXCEEDANCE_CALIBRATE", "1") != "0"
 
-    @staticmethod
-    def exceedance_meta_enabled() -> bool:
-        """Whether the exceedance head trains on item-metadata features.
-
-        When on, the exceedance classifier receives the bymykel_metadata
-        feature group in addition to the main model's allowlisted groups.
-        Implies BYMYKEL_METADATA=1 (the columns must be engineered).
-        The main model's feature set is unchanged — only the exceedance
-        head widens.  Set EXCEEDANCE_META=1.
-        """
-        return os.environ.get("EXCEEDANCE_META") == "1"
-
     def _exceedance_feature_matrix(
         self,
         train_set: pd.DataFrame,
         feature_cols: list,
     ) -> pd.DataFrame:
-        """Build the exceedance head's feature matrix, optionally wider.
-
-        When exceedance_meta_enabled(), adds bymykel_metadata columns that
-        are present in train_set but excluded from the main allowlist.
-        """
-        if not self.exceedance_meta_enabled():
-            return train_set[feature_cols]
-        meta_cols = [c for c in self.BYMYKEL_META_FEATURES if c in train_set.columns and c not in feature_cols]
-        if not meta_cols:
-            return train_set[feature_cols]
-        cols = list(feature_cols) + sorted(meta_cols)
-        logger.info(f"  Exceedance meta: {len(meta_cols)} extra features ({len(feature_cols)} -> {len(cols)})")
-        return train_set[cols]
-
-    def _exceedance_scale_served(self) -> bool:
-        """Whether predict() applies the exceedance scale, following the artifact.
-
-        The matched-pair rule: q_hat was calibrated with the scale iff the artifact
-        says so, so serving must read the artifact and only fall back to the
-        environment when none is loaded (the cold-start / pre-flag case)."""
-        if self._artifact_exceedance_scale is not None:
-            return self._artifact_exceedance_scale
-        return self.exceedance_scale_enabled()
+        """The exceedance head's feature matrix: the main model's features."""
+        return train_set[feature_cols]
 
     @staticmethod
     def climatology_scale_enabled() -> bool:
@@ -1701,7 +1366,7 @@ class ItemForecaster:
         The scale is the item's own trailing h-day return dispersion, shrunk
         toward its price tier's pool by `n_i/(n_i+K)`. It is passed to conformal
         as a `learned_scale` ARRAY, so `beta` stays neutral and q_hat is
-        dimensionally tied to it — exactly like EXCEEDANCE_SCALE / LEARNED_SCALE.
+        dimensionally tied to it — exactly like LEARNED_SCALE.
 
         Measured offline against the REAL production scale on the durable archive
         (`docs/research/2026-08-19-climatology-vs-gbm-band.md`): at matched 0.80
@@ -1709,7 +1374,7 @@ class ItemForecaster:
         285 test dates. Unlike the sigma-tilt/learned-scale arms it wins OUT of
         sample, because it is variance reduction, not signal extraction.
 
-        Mutually exclusive with SIGMA_EXPONENT / LEARNED_SCALE / EXCEEDANCE_SCALE
+        Mutually exclusive with SIGMA_EXPONENT / LEARNED_SCALE
         — four alternative band denominators, not layers (`_calibrate_conformal`
         raises if combined). **On by default since 2026-08-19** — the sole band
         scale that wins OUT of sample (variance reduction, not signal). Set
@@ -1783,82 +1448,6 @@ class ItemForecaster:
         return int(self._artifact_climatology_shrink_k) == int(self.CLIMATOLOGY_SHRINK_K)
 
     @staticmethod
-    def climatology_reactive_enabled() -> bool:
-        """Whether the climatology scale is MODULATED by recent volatility.
-
-        The static climatology scale (`CLIMATOLOGY_SCALE`) fixes one dispersion
-        level per item and never moves it, so it wins on volatile windows and
-        loses on calm ones (served-basis validation 2026-08-19). This arm scales
-        each served row by `clip(ewm_reactive_fast / ewm_reactive_slow, LO, HI)`
-        — a short-halflife date-aware EWMA of |return_1d| over a long-halflife one
-        — so the band flexes with how recent vol compares to the item's OWN recent
-        baseline while climatology keeps setting the cross-item level. The
-        multiplier is 1.0 (byte-identical to static climatology) when recent vol
-        equals the item's norm. (v1 used the lagging 60d sigma over a
-        calibration-era baseline and was refuted at serving 2026-08-20 for
-        widening the band on calm days; see the changelog.)
-
-        It is a MODIFIER of the climatology scale, not a fifth band denominator:
-        it has no effect unless climatology is the served scale. Applied at fit
-        time too, so `q_hat` is calibrated on the modulated scale (matched pair).
-        Off by default; only "1" enables. Serving follows the artifact via
-        `_climatology_reactive_served`.
-        """
-        return os.environ.get("CLIMATOLOGY_REACTIVE", "0") == "1"
-
-    def _climatology_reactive_served(self) -> bool:
-        """Whether predict() applies the reactive multiplier, per the artifact.
-
-        Same matched-pair rule as `_climatology_scale_served`: the multiplier was
-        folded into `q_hat` iff the artifact says so, so serving reads the artifact
-        and falls back to the environment only when none is loaded."""
-        if self._artifact_climatology_reactive is not None:
-            return self._artifact_climatology_reactive
-        return self.climatology_reactive_enabled()
-
-    @staticmethod
-    def conformal_served_basis_enabled() -> bool:
-        """Whether `q_hat` is calibrated on the denominator serving quotes from.
-
-        Off (default): the residual is measured against the training label,
-        whose denominator is the raw anchor quote `p[d]`. That is incoherent
-        with serving -- `predict` quotes from the smoothed anchor `S[d]` and
-        `resolve_anchors` scores against it -- and the served band over-covers
-        at 87.2 / 91.8 / 90.6 / 89.0% against an 80% target.
-
-        On: the residual is measured against `calibration_target_col(h)`, which
-        divides by `S[d]`. The training label is untouched either way, so unlike
-        `LABEL_SMOOTHED_ANCHOR` this cannot hand the model a factor -- `q_hat`
-        is post-hoc and changes only a band width.
-
-        **Off by default because it is REFUTED as a remedy.** Paired on one
-        commit -- arm `31564924194` against control `31564943172`, same fold
-        counts, identical n per horizon -- it moves q_hat the WRONG way at all
-        four horizons: 94.72 -> 103.70, 141.77 -> 148.80, 204.34 -> 205.80,
-        312.05 -> 316.96 (+9.5 / +5.0 / +0.7 / +1.6%). The over-coverage needs
-        q_hat 25-39% SMALLER.
-
-        **The sign is itself the finding.** With r_hat ~ 0 the raw-basis
-        residual would be the more dispersed of the two (`R/k - 1` against
-        `R - 1`, with k = p[d]/S[d] scattered about 1), so this arm should have
-        shrunk q_hat. It widened it. The only way the raw-basis residual comes
-        out smaller is if r_hat already contains the k term and cancels part of
-        it -- the booster is trained on the raw-basis label and `return_1d` is
-        built from the same raw quote, so it can read the anchor deviation and
-        evidently does. Against a smoothed-basis outcome that component becomes
-        added error instead of cancelled error.
-
-        So: the calibration basis is NOT the cause of the over-coverage, fixing
-        the incoherence makes the symptom worse, and the coherent fix has to
-        move the prediction and the residual together. Kept as an instrument
-        because the incoherence is real and the flag is how it is measured.
-
-        Set CONFORMAL_SERVED_BASIS=1. See
-        `docs/changelog/2026-08-12-conformal-basis-follows-serving.md`.
-        """
-        return os.environ.get("CONFORMAL_SERVED_BASIS") == "1"
-
-    @staticmethod
     def _rolling_anchor_prices(df: "pd.DataFrame") -> "pd.Series":
         """`_smoothed_anchor_prices`, evaluated at every row's own date.
 
@@ -1903,8 +1492,7 @@ class ItemForecaster:
         the wedge is 1 and neither term exists.
 
         **Arm-invariant, and it has to stay that way.** This reads the price
-        series only -- never `label_smoothed_anchor_enabled()` or
-        `outlier_gated_anchor_enabled()`. A mask that followed either flag would
+        series only -- never `outlier_gated_anchor_enabled()`. A mask that followed that flag would
         score the control and the arm on different populations, which is the
         exact failure the cohort was introduced to remove.
 
@@ -2803,26 +2391,6 @@ class ItemForecaster:
             col = f"price_lag_{lag}d"
             df[f"return_{lag}d"] = ((df["price"] - df[col]) / df[col].replace(0, np.nan) * 100).clip(-500, 500)
 
-        # Date-aware EWMA of |return_1d|, fast and slow, for the regime-reactive
-        # band-scale multiplier (CLIMATOLOGY_REACTIVE). Date-aware (halflife as a
-        # Timedelta over the row's date) so a collection gap does not compress the
-        # window the way a row-based rolling std does — the exact lag that refuted
-        # the v1 arm. Causal (past-only). SHELVED, so the boosters never see them.
-        _abs_r1 = df["return_1d"].abs()
-        _tmp = pd.DataFrame({"item_id": df["item_id"], "d": df["_date_dt"], "r": _abs_r1}).sort_values(["item_id", "d"])
-        for col, hl in (
-            ("ewm_reactive_fast", self.CLIMATOLOGY_REACTIVE_FAST_HL),
-            ("ewm_reactive_slow", self.CLIMATOLOGY_REACTIVE_SLOW_HL),
-        ):
-            # Explicit per-group loop, not groupby.apply: with a single item in
-            # the frame apply returns a (1, n) DataFrame (the group's Series as
-            # one row) instead of a Series, and `df[col] = <DataFrame>` raises.
-            # Production frames always carry thousands of items, so this only
-            # ever fired on single-item fixtures — until it did.
-            parts = [g["r"].ewm(halflife=pd.Timedelta(hl), times=g["d"]).mean() for _, g in _tmp.groupby("item_id")]
-            ewm = pd.concat(parts) if parts else pd.Series(dtype=float)
-            df[col] = ewm.reindex(df.index)
-
         df = df.drop(columns=["_date_dt"])
         # Re-bind groupby: the merges above returned new frames, so any earlier
         # groupby handle is stale. All remaining row-based rolling ops use this.
@@ -2998,16 +2566,10 @@ class ItemForecaster:
         # Volume features
         # =====================================================================
         # All shelved; computed only where a live consumer (supply_to_volume_ratio,
-        # item_volume_vs_market_30d) or VOLUME_FEATURES=1 still reads them. The
+        # item_volume_vs_market_30d) still reads them. The
         # production build passes compute_volume=False. See engineer_features.
         if compute_volume:
             df = self._compute_volume_features(df, grouped)
-        if self._bid_features_enabled():
-            df = self._compute_bid_features(df)
-        if self._stattrak_feature_enabled():
-            df = self._compute_stattrak_feature(df)
-        if self._supply_churn_features_enabled():
-            df = self._compute_supply_churn_features(df)
 
         # Boolean indicators for features with frequent missingness
         df["rsi_missing"] = df["rsi_14"].isna().astype(int)
@@ -3148,14 +2710,6 @@ class ItemForecaster:
         return df
 
     @staticmethod
-    def bymykel_metadata_enabled() -> bool:
-        """Whether the ByMykel bundle joins into the feature frame.
-
-        Off by default. See BYMYKEL_META_FEATURES for why.
-        """
-        return os.environ.get("BYMYKEL_METADATA") == "1" or ItemForecaster.exceedance_meta_enabled()
-
-    @staticmethod
     def tier_lead_enabled() -> bool:
         """Whether `tier_lead_return_1d` is engineered and allowlisted.
 
@@ -3174,58 +2728,6 @@ class ItemForecaster:
         test is dropping high-`stale_run_days` item-days and re-measuring.
         """
         return os.environ.get("TIER_LEAD_FEATURE") == "1"
-
-    @staticmethod
-    def cross_sectional_rank_enabled() -> bool:
-        """Whether features are rank-transformed within each forecast date.
-
-        Off by default. `2 * (rank(pct=True) - 0.5)` per date, i.e. Gu, Kelly &
-        Xiu's footnote-29 transform. The features here are scale-free *per item*
-        (pinned by tests/test_scale_free_features.py), which is not the same as
-        cross-sectionally normalised: every column stays loaded on the common
-        market factor on every date, which is the diagnosed mechanism behind both
-        "DA is dominated by the forecast date" and the market-relative label
-        refutation.
-
-        This is NOT that refuted experiment.
-        docs/changelog/2026-08-06-market-relative-labels-refuted.md changed the
-        **label** and left a pointwise loss fighting a noisy residual; this
-        changes the **features** and leaves the label alone.
-
-        Set CROSS_SECTIONAL_RANK=1.
-        """
-        return os.environ.get("CROSS_SECTIONAL_RANK") == "1"
-
-    @staticmethod
-    def naive_init_score_enabled() -> bool:
-        """Whether the quantile models are boosted from `-return_1d`.
-
-        Off by default. With it on, `-return_1d` is passed as `init_score` on
-        every quantile `lgb.Dataset` and added back to the model's output at
-        predict time, so the booster fits the RESIDUAL to the naive predictor
-        instead of competing with it.
-
-        The measured gap is rank IC, not DA: ranking by minus yesterday's return
-        beats the model at all four horizons (-0.0159 / -0.0371 / -0.0433 /
-        -0.0091, `docs/changelog/2026-08-10-post-revote-retrain.md`), it uses no
-        hindsight, and it survived the 2026-08-09 re-vote. That makes it the one
-        legitimate baseline gap in this repo -- unlike `constant_call_accuracy`,
-        which is hindsight-selected per fold
-        (`docs/changelog/2026-08-10-constant-call-is-hindsight-picked.md`).
-
-        Read `rank_ic_edge` per horizon; the bar is `>= 0`.
-
-        Two cautions. `tuned_params` were selected against the un-offset target,
-        so the first read should reuse cached HP and any positive should be
-        confirmed with `FORCE_HP_SEARCH=1` before its size is believed. And the
-        floor is empirical, not algebraic: a boosted model can still fit its way
-        below the offset it started from, so a negative read is a real outcome
-        rather than a bug.
-
-        Set NAIVE_INIT_SCORE=1. Tracked as N1 in
-        `docs/research/2026-08-10-next-steps.md`.
-        """
-        return os.environ.get("NAIVE_INIT_SCORE") == "1"
 
     def _tier_lead_served(self) -> bool:
         """Whether the loaded artifact was trained with the tier-lead feature.
@@ -3246,30 +2748,6 @@ class ItemForecaster:
             return self._artifact_tier_lead
         return self.tier_lead_enabled()
 
-    def _cross_sectional_rank_served(self) -> bool:
-        """Whether the loaded artifact was trained on rank-transformed features.
-
-        Same artifact-over-environment rule as _tier_lead_served, and it matters
-        more here: serving raw feature values to a booster fitted on within-date
-        ranks is not a degradation, it is a different input space.
-        """
-        if self._artifact_xs_rank is not None:
-            return self._artifact_xs_rank
-        return self.cross_sectional_rank_enabled()
-
-    def _naive_init_score_served(self) -> bool:
-        """Whether the loaded artifact was fitted on top of `-return_1d`.
-
-        Same artifact-over-environment rule as _tier_lead_served, and the
-        divergence it prevents is the worst of the three: a booster fitted with
-        the offset emits a RESIDUAL, so serving it without adding the offset back
-        publishes a residual as a price forecast, silently and with no shape
-        change to give it away.
-        """
-        if self._artifact_naive_init is not None:
-            return self._artifact_naive_init
-        return self.naive_init_score_enabled()
-
     @staticmethod
     def feature_native_nan_enabled() -> bool:
         """Whether NaN features are left for LightGBM's native handling.
@@ -3284,49 +2762,20 @@ class ItemForecaster:
         history is served a coherent multi-month uptrend it never had. This is
         deep-model-review §10.4. Read the before/after on short-history items via
         scripts/replay_serving.py; TRAIN and SERVE must move together (a matched
-        pair like naive_init_score), which is why serving follows the artifact.
+        pair), which is why serving follows the artifact.
         """
         return os.environ.get("FEATURE_NATIVE_NAN") == "1"
 
     def _feature_native_nan_served(self) -> bool:
         """Whether the LOADED artifact was fitted with NaN passed through.
 
-        Same artifact-over-environment rule as _naive_init_score_served: the
+        Same artifact-over-environment rule as _tier_lead_served: the
         booster's learned NaN default-direction only exists if it was trained
         that way, so serving must follow the artifact, not the environment.
         """
         if self._artifact_feature_native_nan is not None:
             return self._artifact_feature_native_nan
         return self.feature_native_nan_enabled()
-
-    @staticmethod
-    def break_aware_lookbacks_enabled() -> bool:
-        """NaN a feature whose lookback spans a source-composition break.
-
-        Off by default and unmeasured: with it on, return_90d+ and the 100/200d
-        averages are NaN for every 2026 row after 2026-03-22 until about
-        2027-01. Switched on only after the paired band-quality A/B in
-        docs/specs/2026-09-30-composition-break-calendar-design.md (Part B gate).
-        """
-        return os.environ.get("BREAK_AWARE_LOOKBACKS") == "1"
-
-    def _break_aware_lookbacks_served(self) -> bool:
-        if self._artifact_break_aware_lookbacks is not None:
-            return self._artifact_break_aware_lookbacks
-        return self.break_aware_lookbacks_enabled()
-
-    def _apply_break_mask(self, df: pd.DataFrame, cols: list[str], *, served: bool) -> None:
-        """Apply mask_break_lookbacks when the arm is on (train: env; serve: artifact)."""
-        on = self._break_aware_lookbacks_served() if served else self.break_aware_lookbacks_enabled()
-        if not on:
-            return
-        # A predict on an engineered-cache hit never fetched, so it has no
-        # calendar of its own; the artifact's training calendar is the fallback.
-        breaks = (self.break_dates or frozenset()) | (self._artifact_break_dates if served else frozenset())
-        # Every allowlisted feature is price_technicals today; the coverage test
-        # guarantees each one has a declared window.
-        n = mask_break_lookbacks(df, [c for c in cols if _feature_group(c) == "price_technicals"], breaks)
-        logger.info(f"  BREAK_AWARE_LOOKBACKS: {n:,} feature cells NaN'd across {len(breaks)} break day(s)")
 
     def _impute_features(self, X, medians, served: bool = False):
         """Fill NaN features from `medians`, or pass NaN through under the flag.
@@ -3339,132 +2788,6 @@ class ItemForecaster:
         if native:
             return X
         return X.fillna(medians)
-
-    @classmethod
-    def _minus_return_1d(cls, frame) -> np.ndarray:
-        """`-return_1d` for each row of `frame`, in PERCENT, positionally.
-
-        Percent because `return_{lag}d` and `target_return_{h}d` are both
-        `(a - b) / b * 100` -- the offset needs no rescaling to sit in the
-        target's units, and an offset in fractions would be 100x too small and
-        would read as a null result rather than as a units bug.
-
-        Non-finite values become a zero offset ("no baseline view for this row"),
-        never NaN: a NaN init_score propagates into every prediction LightGBM
-        makes from that row.
-
-        Raises when the column is absent rather than returning None. N1 exists to
-        put a floor under the model, and a silently absent offset removes the
-        floor while leaving the metric that reads it looking normal.
-        """
-        col = cls.NAIVE_OFFSET_COL
-        if col not in getattr(frame, "columns", ()):
-            raise RuntimeError(
-                f"NAIVE_INIT_SCORE is on but the frame has no `{col}` column, "
-                f"so the naive offset cannot be built. Every allowlisted feature "
-                f"set contains it; a frame without it is wrong, and training or "
-                f"serving without the offset would quietly void the arm."
-            )
-        v = pd.to_numeric(frame[col], errors="coerce").to_numpy(dtype=float)
-        return -np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
-
-    def _naive_offset(self, frame) -> np.ndarray | None:
-        """The training-side offset: reads the environment, per N1's gate.
-
-        None when the instrument is off, which is what every call site checks
-        before touching `init_score`. Training reads the environment rather than
-        the restored artifact's flag for the reason _tier_lead_served documents:
-        a warm retrain restores the previous meta, and inheriting its flag would
-        make the arm untestable.
-        """
-        if not self.naive_init_score_enabled():
-            return None
-        return self._minus_return_1d(frame)
-
-    def _naive_offset_served(self, frame) -> np.ndarray | None:
-        """The predict-side offset: follows the artifact, per _naive_init_score_served."""
-        if not self._naive_init_score_served():
-            return None
-        return self._minus_return_1d(frame)
-
-    def _fetch_bymykel_metadata(self) -> pd.DataFrame:
-        """Load the ByMykel item-metadata bundle, or an empty frame if absent.
-
-        Absent is not an error. `price-archive/` is a gitignored local directory
-        (the durable archive is the separate cs2-oracle-data repo), so a checkout
-        that has never run scripts/ingest_bymykel_metadata.py legitimately has no
-        such file. The feature columns are then simply not added, and the
-        allowlist finds nothing to admit.
-        """
-        if getattr(self, "_bymykel_meta_cache", None) is not None:
-            return self._bymykel_meta_cache
-
-        # Overridable so scripts/paired_retrain_bymykel.py can point a placebo
-        # arm at a permuted copy without a second code path. Unset in production.
-        override = os.environ.get("BYMYKEL_METADATA_PATH")
-        path = (
-            Path(override)
-            if override
-            else Path(__file__).parent.parent.parent / "price-archive" / "item-metadata-bymykel.parquet"
-        )
-        df = pd.DataFrame()
-        if path.exists():
-            try:
-                df = pd.read_parquet(path).rename(columns={"item_slug": "item_id"})
-                logger.info(f"  ByMykel metadata: {len(df):,} items loaded")
-            except Exception as e:
-                logger.warning(f"  Failed to load ByMykel metadata: {e}")
-                df = pd.DataFrame()
-        else:
-            logger.warning(
-                f"  BYMYKEL_METADATA=1 but {path.name} is absent — the nine "
-                f"metadata features will not be added. Run "
-                f"scripts/ingest_bymykel_metadata.py."
-            )
-        self._bymykel_meta_cache = df
-        return df
-
-    def _add_bymykel_metadata_features(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Join the ByMykel bundle and derive per-row catalogue age.
-
-        Age is computed HERE rather than stored, because it is (observation date
-        - first sale date) and so belongs to a row, not an item. A stored "days
-        since sale as of today" column would be the calendar frozen into a
-        per-item constant.
-        """
-        if not self.bymykel_metadata_enabled():
-            return df
-
-        meta = self._fetch_bymykel_metadata()
-        if meta.empty or "item_id" not in meta.columns:
-            return df
-
-        meta = meta.drop_duplicates(subset=["item_id"]).set_index("item_id")
-        aligned = meta.reindex(df["item_id"].to_numpy())
-
-        if "item_age_first_sale_date" in aligned.columns:
-            obs = pd.to_datetime(pd.Series(df["date"].to_numpy()))
-            first_sale = pd.to_datetime(pd.Series(aligned["item_age_first_sale_date"].to_numpy()), errors="coerce")
-            age = (obs - first_sale).dt.days.to_numpy(dtype=float)
-            # A negative age means the item traded before the catalogue says it
-            # first went on sale: the metadata is wrong for that item, not that
-            # the item is "very new". Null it rather than clip to 0, which would
-            # fabricate a real-looking value at a meaningful boundary.
-            age[age < 0] = np.nan
-            df["item_age_meta_days"] = age
-
-        for col in self.BYMYKEL_META_FEATURES:
-            if col == "item_age_meta_days" or col not in aligned.columns:
-                continue
-            # float64, not the source Int64. _select_feature_cols keeps a column
-            # only if its dtype is in (float64, float32, int64, int, float), and
-            # pandas' nullable Int64 is none of those — leaving it would drop the
-            # column silently, which reads exactly like a null result.
-            df[col] = pd.to_numeric(aligned[col].to_numpy(), errors="coerce").astype(np.float64)
-
-        present = sorted(c for c in self.BYMYKEL_META_FEATURES if c in df.columns)
-        logger.info(f"  ByMykel metadata features added: {len(present)} ({', '.join(present)})")
-        return df
 
     def _fetch_supply_metadata(self) -> pd.DataFrame:
         """Load supply-side metadata (rarity, weapon_type) from Parquet.
@@ -3669,136 +2992,6 @@ class ItemForecaster:
         df = df.drop(columns=["sell_listings"], errors="ignore")
 
         logger.info("  supply depth features added")
-        return df
-
-    @staticmethod
-    def _orderbook_enabled() -> bool:
-        """Whether the order-book evaluation features reach the frame.
-
-        Default OFF. Derives ask-side proxies from the free supply panel
-        (``supply-YYYY-MM.parquet``, lis-skins ladder). Set ORDERBOOK_FEATURES=1
-        for the gated A/B only — after the continuity gate reports enough
-        independent forecast dates, with a shuffled-feature placebo, and served
-        confirmation before anything ships.
-        """
-        return os.environ.get("ORDERBOOK_FEATURES") == "1"
-
-    def _fetch_orderbook(self) -> pd.DataFrame:
-        """Load ask-side book proxies from the free supply panel.
-
-        Filters to ``source == 'lis_skins'`` (the only feed with ladder
-        columns) and max-collapses per item-day. Returns item_id/date plus the
-        raw ladder fields the feature builder needs.
-        """
-        if hasattr(self, "_orderbook_cache") and self._orderbook_cache is not None:
-            return self._orderbook_cache
-        empty = pd.DataFrame(
-            columns=[
-                "item_id",
-                "date",
-                "p05_ask",
-                "p25_ask",
-                "depth_5pct",
-                "depth_10pct",
-                "listing_count",
-                "age_median_days",
-                "inflow_24h",
-            ]
-        )
-        # Month partitions ONLY — same guard as _fetch_supply_snapshots: a bare
-        # `supply-*.parquet` also matches the BUFF `supply-history.parquet`
-        # sidecar, which is keyed differently and would raise inside this read.
-        paths = sorted(self.archive_dir.glob("supply-[0-9][0-9][0-9][0-9]-[0-9][0-9].parquet"))
-        if not paths:
-            self._orderbook_cache = empty
-            return empty
-        try:
-            frames = [
-                pd.read_parquet(
-                    p,
-                    columns=[
-                        "item_slug",
-                        "snapshot_day",
-                        "source",
-                        "listing_count",
-                        "p05_ask",
-                        "p25_ask",
-                        "depth_5pct",
-                        "depth_10pct",
-                        "age_median_days",
-                        "inflow_24h",
-                    ],
-                )
-                for p in paths
-            ]
-            raw = pd.concat(frames, ignore_index=True)
-            raw = raw[raw["source"] == "lis_skins"]
-            if raw.empty:
-                self._orderbook_cache = empty
-                return empty
-            df = (
-                raw.groupby(["item_slug", "snapshot_day"], as_index=False)
-                .max()
-                .rename(columns={"item_slug": "item_id", "snapshot_day": "date"})
-            )
-            # The groupby carries the constant 'lis_skins' label through max();
-            # it is not a feature and must not reach the frame as a string col.
-            df = df.drop(columns=["source"], errors="ignore")
-            df["date"] = pd.to_datetime(df["date"]).dt.date
-            df = df.sort_values(["item_id", "date"]).reset_index(drop=True)
-            self._orderbook_cache = df
-            return df
-        except Exception as e:
-            logger.warning(f"  Failed to load ask-side book proxies: {e}")
-            self._orderbook_cache = empty
-            return empty
-
-    def _compute_orderbook_features(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Attach ask-side book proxies (A/B only).
-
-        ``ob_ladder_slope`` — (p25-p05)/p05 ask dispersion (ask-side slope).
-        ``ob_depth_concentration`` — depth_5pct/depth_10pct (near-touch share).
-        ``ob_inflow_log`` — log1p(inflow_24h) listing inflow.
-        ``ob_age_median`` — median listing age in days (staleness).
-        ``ob_churn`` — day-over-day change in log1p(listing_count), the
-        velocity variant the doc argues is predictive (level is ~0pp).
-        ``ob_turnover`` — trailing volume / depth_5pct where both exist.
-
-        Missing book is missing: ``ob_present`` is 0 and levels are NaN where
-        no ladder row joined — never zero-filled.
-        """
-        book = self._fetch_orderbook()
-        if book.empty:
-            for col in self.ORDERBOOK_FEATURES:
-                df[col] = np.nan if col != "ob_present" else 0
-            df["ob_present"] = df["ob_present"].astype(int)
-            return df
-        df = df.merge(book, on=["item_id", "date"], how="left")
-        df["ob_present"] = df["p05_ask"].notna().astype(int)
-        anchor = df["p05_ask"].replace(0, np.nan)
-        df["ob_ladder_slope"] = ((df["p25_ask"] - df["p05_ask"]) / anchor).astype(np.float32)
-        df["ob_depth_concentration"] = (df["depth_5pct"] / df["depth_10pct"].replace(0, np.nan)).astype(np.float32)
-        df["ob_inflow_log"] = np.log1p(df["inflow_24h"].where(df["inflow_24h"] >= 0)).astype(np.float32)
-        df["ob_age_median"] = df["age_median_days"].astype(np.float32)
-        loglist = np.log1p(df["listing_count"].where(df["listing_count"] > 0))
-        df["ob_churn"] = loglist.groupby(df["item_id"]).diff().astype(np.float32)
-        vol_col = next((c for c in ("volume_30d", "volume_mean_30d", "volume") if c in df.columns), None)
-        if vol_col is not None:
-            df["ob_turnover"] = (df[vol_col].fillna(np.nan) / df["depth_5pct"].replace(0, np.nan)).astype(np.float32)
-        else:
-            df["ob_turnover"] = np.nan
-        df = df.drop(
-            columns=[
-                "p05_ask",
-                "p25_ask",
-                "depth_5pct",
-                "depth_10pct",
-                "listing_count",
-                "age_median_days",
-                "inflow_24h",
-            ],
-            errors="ignore",
-        )
         return df
 
     def _add_temporal_features(self, df: pd.DataFrame, item_first_dates=None) -> pd.DataFrame:
@@ -4080,210 +3273,6 @@ class ItemForecaster:
         lagged = self._tier_lead_from_partials([self._accumulate_tier_partials(df)])
         return self._apply_tier_lead(df, lagged)
 
-    # ------------------------------------------------------------------
-    # Cross-sectional rank transform (gated by cross_sectional_rank_enabled)
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _apply_cross_sectional_ranks(
-        df: pd.DataFrame,
-        cols: list[str],
-        reference_mask: pd.Series | None = None,
-        skip_cols: list[str] | None = None,
-        skipped_out: list[str] | None = None,
-    ) -> pd.DataFrame:
-        """Map each column in *cols* to its centred within-date percentile.
-
-        **`reference_mask` is what makes the served frame comparable to the
-        trained one, and it is not optional on the predict path.** Training
-        applies the median-price floor before this runs, so the booster is
-        fitted on percentiles within the **916-item >= $1 cohort**; `predict`'s
-        frame is every backfilled item with 14 days of history, **5,536 of
-        them, ~72% sub-$1**. Ranking that pooled frame would feed the booster a
-        column it never saw, in range and without an error. Pass the cohort as
-        `reference_mask` and every row -- cohort or not -- is positioned in the
-        cohort's distribution instead. Cohort rows then receive exactly the
-        number training computed; out-of-cohort rows are placed by
-        interpolation and pin to +/-1 outside the cohort's range, which is the
-        honest answer for an item outside the fitted support.
-
-        `None` means "every row is in the cohort", which is the training path.
-
-        **`skip_cols` is the same argument for the date-constant skip.** Pass
-        the set training recorded and serving reproduces its decision; leave it
-        `None` and the skip is re-derived from the frame in hand, which is how
-        the served frame came to rank 31 columns against training's 32.
-        `skipped_out`, if given, receives whatever was skipped -- that is how
-        training learns what to record.
-
-        Range [-1, 1], NaN preserved (pandas' rank skips NaN, so a missing
-        characteristic stays missing and is median-filled downstream -- which now
-        resolves to the *cross-sectional* median by construction rather than to
-        the persisted feature_medians, removing the calendar-gap lag-fill
-        artifact as a side effect).
-
-        **This deliberately deviates from the formula C1 specifies.** Track C1
-        (docs/research/2026-08-09-next-steps.md) writes it as
-        `2 * (rank(pct=True) - 0.5)`, but pandas' `pct=True` divides by n, so
-        that maps the top item to exactly +1.0 and the bottom to `-1 + 2/n`. The
-        cross-section width varies by date here -- items enter and exit, which is
-        the same fact that makes `lambdarank_norm` matter -- so an endpoint that
-        moves with n injects a date-varying artifact into the one transform whose
-        entire purpose is removing date effects. The mid-rank form
-        `(rank - 0.5) / n` is symmetric at every n and has no mass at the
-        endpoints. At n ~ 900 the difference is ~0.1%; it is fixed here because
-        it is free to fix, not because it was going to dominate.
-
-        **Date-constant columns are skipped, and skipping them is required, not
-        an optimisation.** Ranking a column that is identical across the
-        cross-section yields all-ties -> pct 0.5 everywhere -> exactly 0 after
-        centring, i.e. the transform would silently delete the column. Nothing in
-        the current allowlist is date-constant, but `tier_lead_return_1d`'s
-        upstream index is, and a date-level feature added later would be erased
-        without a word.
-        """
-        if not cols:
-            return df
-        excluded = sorted(set(cols) & ItemForecaster.RANK_TRANSFORM_EXCLUDED)
-        if excluded:
-            logger.info(
-                f"  cross-sectional rank: NOT transforming {excluded} — "
-                f"read as a gate, not only as a feature (RANK_TRANSFORM_EXCLUDED)"
-            )
-        present = [c for c in cols if c in df.columns and c not in ItemForecaster.RANK_TRANSFORM_EXCLUDED]
-        if not present:
-            return df
-
-        if reference_mask is None:
-            ref = df
-        else:
-            ref = df[np.asarray(reference_mask, dtype=bool)]
-            if ref.empty:
-                raise ValueError(
-                    "cross-sectional rank: the reference cohort is empty, so "
-                    "there is no distribution to rank against. Ranking the "
-                    "whole frame instead would hand the booster percentiles "
-                    "from a population it was never fitted on."
-                )
-
-        grouped = ref.groupby("date")
-        skipped = []
-        follow = None if skip_cols is None else set(skip_cols)
-        for col in present:
-            if follow is not None:
-                # Serving: obey the artifact. Re-deriving here is what made the
-                # served frame disagree with the fitted one -- 32/32 columns
-                # ranked at training against 31/32 at serving, because
-                # macd_missing is date-constant on the predict frame only. A
-                # column training ranked must be ranked now even if it is
-                # constant today (all-ties -> exactly 0.0, which is what
-                # training produced on ITS constant dates), and a column
-                # training skipped must stay raw even if it varies today.
-                if col in follow:
-                    skipped.append(col)
-                    continue
-            else:
-                # nunique over the whole frame would be O(rows); a per-date std
-                # of 0 on every date is the property that matters and
-                # transform() is one pass. Constant-within-date includes the
-                # all-NaN case, where std is NaN and the column carries nothing
-                # anyway.
-                within_date_spread = grouped[col].transform("std")
-                if not (within_date_spread.fillna(0) > 0).any():
-                    skipped.append(col)
-                    continue
-            # Mid-rank, not rank(pct=True) — see the docstring. `count` excludes
-            # NaN, matching rank()'s own treatment, so an item-day missing this
-            # characteristic does not inflate the denominator for the rest.
-            n = grouped[col].transform("count")
-            ranked = 2.0 * ((grouped[col].rank() - 0.5) / n - 0.5)
-            if ref is df:
-                df[col] = ranked
-            else:
-                df[col] = ItemForecaster._place_in_reference(df, ref, col, ranked)
-
-        if skipped:
-            logger.info(
-                f"  cross-sectional rank: skipped {len(skipped)} date-constant "
-                f"column(s) {skipped} — ranking them would zero them out"
-            )
-        logger.info(
-            f"  cross-sectional rank transform applied to {len(present) - len(skipped)}/{len(present)} features"
-        )
-        if skipped_out is not None:
-            skipped_out.extend(skipped)
-        return df
-
-    @staticmethod
-    def _place_in_reference(df: pd.DataFrame, ref: pd.DataFrame, col: str, ranked: pd.Series) -> pd.Series:
-        """Cohort rows keep *ranked*; the rest get their position within it.
-
-        Two-sided `searchsorted` so a value tying with k cohort values lands at
-        the middle of their block rather than at either edge -- the same
-        mid-rank convention the cohort rows themselves get, so the two are on
-        one scale. A value below the whole cohort maps to -1 and one above it to
-        +1: the booster has no fitted support out there and the endpoint says so
-        rather than pretending to interpolate.
-        """
-        out = pd.Series(np.nan, index=df.index, dtype="float64")
-        out.loc[ranked.index] = ranked.to_numpy()
-
-        outside = df.index.difference(ref.index)
-        if len(outside) == 0:
-            return out
-
-        others = df.loc[outside, ["date", col]]
-        for dt, block in others.groupby("date", sort=False):
-            ref_vals = ref.loc[ref["date"] == dt, col].dropna().to_numpy()
-            if ref_vals.size == 0:
-                # No cohort observation of this characteristic on this date, so
-                # there is no distribution to place anything in. NaN, which the
-                # median fill downstream resolves -- unlike a 0.0, which would
-                # read as "exactly median" and be indistinguishable from a real
-                # mid-ranked value.
-                continue
-            ref_vals.sort()
-            values = block[col].to_numpy(dtype="float64")
-            known = ~np.isnan(values)
-            lo = np.searchsorted(ref_vals, values[known], side="left")
-            hi = np.searchsorted(ref_vals, values[known], side="right")
-            pct = ((lo + hi) / 2.0) / ref_vals.size
-            placed = np.full(values.shape, np.nan)
-            placed[known] = 2.0 * (pct - 0.5)
-            out.loc[block.index] = placed
-        return out
-
-    def _reference_cohort_mask(self, df: pd.DataFrame) -> pd.Series:
-        """Rows belonging to the cohort the loaded artifact was trained on.
-
-        By **item median over the frame**, which is `_filter_by_median_price`'s
-        statistic. A row-wise price test would be a different cohort: one spike
-        would promote a penny item for a single date, and that date's
-        percentiles would then be computed over a population training never
-        used.
-
-        ⚠️ **The statistic matches; the SUPPORT does not.** Training takes the
-        median over `build_training_data`'s 1460-day window. This frame is the
-        predict frame -- fetched at `PREDICT_FETCH_DAYS` (730) and already cut to
-        `PREDICT_TAIL_ITEM_DAYS` (240 observed item-days) by the time this runs.
-        Same rule, ~6x different support, so the two cohorts are not identical
-        sets. Measured 2026-08-13 at six anchors: **0.7-0.9% disagreement**
-        (Jaccard 0.991-0.993), and **directional** -- serving admits 140-173
-        items training excludes against 30-33 the other way, because a shorter
-        recent window catches items that have risen through the floor lately.
-        Too small to have been C1's CV->serving gap, which is what it was
-        measured to test, but it is the term that would grow in a rising market
-        and nothing tracks it. The >25% guard in `predict` is a frame-sanity
-        check and would not see this.
-        `docs/changelog/2026-08-13-cohort-geometry-is-not-c1s-gap.md`.
-        """
-        floor = self._artifact_min_median_price
-        if not floor:
-            return pd.Series(True, index=df.index)
-        item_median = df.groupby("item_id")["price"].median()
-        keep = set(item_median[item_median >= floor].index)
-        return df["item_id"].isin(keep)
-
     def _add_cross_sectional_features(self, df: pd.DataFrame) -> pd.DataFrame:
         """Add market-level and category-level context features."""
         market = self._market_from_partials([self._accumulate_market_partials(df)])
@@ -4522,7 +3511,6 @@ class ItemForecaster:
         n_shuffles: int = 20,
         min_drop_pp: float = 0.5,
         significance_level: float = 0.05,
-        offset=None,
     ) -> dict[str, dict]:
         """Validate feature groups via permutation importance with
         statistical significance gating.
@@ -4540,14 +3528,6 @@ class ItemForecaster:
              enough to matter for forecasting.
 
         Uses the p50 (median) quantile model for the given horizon.
-
-        `offset` is N1's `-return_1d` when the model was fitted on top of it. It
-        is added to both the base and the shuffled predictions, because the
-        metric here is a SIGN and the sign of a residual is not the sign of a
-        forecast: without it every group would be scored against a model whose
-        output has the wrong zero. It is deliberately NOT permuted with the
-        `price_technicals` group that owns `return_1d` — the offset is part of the
-        predictor, not one of the features whose contribution is being measured.
 
         Returns:
             {group_name: {"drop_pp": float, "base_acc": float,
@@ -4575,8 +3555,7 @@ class ItemForecaster:
             if idxs:
                 group_indices[g] = idxs
 
-        _off = 0.0 if offset is None else np.asarray(offset, dtype=float)
-        p50_idx = np.squeeze(model.predict(X_val)) + _off
+        p50_idx = np.squeeze(model.predict(X_val))
         base_acc = np.mean((p50_idx > 0) == (y_val > 0)) * 100
 
         results = {}
@@ -4592,7 +3571,7 @@ class ItemForecaster:
                 for _ in range(n_shuffles):
                     for i in idxs:
                         RNG.shuffle(X_val[:, i])
-                    p50_shuf = np.squeeze(model.predict(X_val)) + _off
+                    p50_shuf = np.squeeze(model.predict(X_val))
                     acc = np.mean((p50_shuf > 0) == (y_val > 0)) * 100
                     shuffled_accs.append(acc)
                     # Restore originals
@@ -4914,8 +3893,6 @@ class ItemForecaster:
         boosting_type: str = "gbdt",
         n_trials: int = 15,
         horizon: int | None = None,
-        train_offset=None,
-        val_offset=None,
     ) -> dict[str, Any]:
         """Bayesian hyperparameter search via Optuna.
 
@@ -4949,11 +3926,8 @@ class ItemForecaster:
         # params (num_leaves, learning_rate, ...) vary between trials; the data
         # and its binning (max_bin) are constant, so there's no need to re-bin.
         ds_params = {"max_bin": self.MAX_BIN, "feature_pre_filter": False}
-        # N1's offset, when the caller passed it: the search has to score the
-        # same quantity the production fit will produce, which is
-        # `model.predict(X) + offset`.
-        dtrain = lgb.Dataset(X_train, y_train, params=ds_params, init_score=train_offset)
-        _dval = lgb.Dataset(X_val, y_val, reference=dtrain, params=ds_params, init_score=val_offset)
+        dtrain = lgb.Dataset(X_train, y_train, params=ds_params)
+        _dval = lgb.Dataset(X_val, y_val, reference=dtrain, params=ds_params)
 
         def objective(trial):
             # Horizon-aware search bounds: 3d overrides known-losing regions.
@@ -5004,8 +3978,6 @@ class ItemForecaster:
             # market factor and would select for the base-rate tracking the
             # Pesaran-Timmermann test exists to reject.
             trial_pred = model.predict(X_val)
-            if val_offset is not None:
-                trial_pred = trial_pred + val_offset
             ic = self._within_date_rank_ic(trial_pred, y_val, val_dates)
             return -(ic if ic is not None else 0.0)
 
@@ -5047,9 +4019,6 @@ class ItemForecaster:
     # votes as a price. Local research dataset only; a missing file is a no-op.
     _SIDECARS: ClassVar[dict[str, list[str]]] = {
         "volume-panel.parquet": ["steam_volume", "steam_sale_median"],
-        "bid-panel.parquet": ["buff_bid"],
-        "stattrak-panel.parquet": ["st_premium"],
-        "supply-history.parquet": ["buff_listing_count"],
     }
 
     def _sidecar_needed(self, fname: str, include_volume_panel: bool) -> bool:
@@ -5064,12 +4033,6 @@ class ItemForecaster:
         """
         if fname == "volume-panel.parquet":
             return include_volume_panel
-        if fname == "bid-panel.parquet":
-            return self._bid_features_enabled()
-        if fname == "stattrak-panel.parquet":
-            return self._stattrak_feature_enabled()
-        if fname == "supply-history.parquet":
-            return self._supply_churn_features_enabled()
         return True
 
     def _attach_sidecars(self, daily: pd.DataFrame, include_volume_panel: bool = True) -> pd.DataFrame:
@@ -5144,9 +4107,8 @@ class ItemForecaster:
         # consumer still does.
         skip = self._skipped_feature_groups() if skip_unused_groups else set()
         # Volume's only live consumers are supply_to_volume_ratio (supply_depth)
-        # and item_volume_vs_market_30d (cross_sectional); VOLUME_FEATURES=1 also
-        # un-shelves it into training. Build it if any of those still needs it.
-        need_volume = self._volume_features_enabled() or "supply_depth" not in skip or "cross_sectional" not in skip
+        # and item_volume_vs_market_30d (cross_sectional). Build it if either is live.
+        need_volume = "supply_depth" not in skip or "cross_sectional" not in skip
         # The price primitives have no reinstate flag; only the full-frame A/B
         # harness (skip_unused_groups=False) reads them.
         need_primitives = not skip_unused_groups
@@ -5161,7 +4123,6 @@ class ItemForecaster:
         # _feature_group assigns the supply-side columns to item_identity.
         if "item_identity" not in skip:
             df = self._add_supply_side_features(df)
-        df = self._add_bymykel_metadata_features(df)
         return df
 
     # ------------------------------------------------------------------
@@ -5287,15 +4248,8 @@ class ItemForecaster:
         df = df.merge(future, on=["item_id", "date"], how="left")
         df = df.drop(columns=["_date_dt"])
 
-        # The denominator, and it is an arm. Both legs of the return use it --
-        # subtracting the raw anchor from a smoothed base would leave the
-        # contamination term `(S - p_raw)/S` in the label, which is the quantity
-        # being removed. See label_smoothed_anchor_enabled().
-        if self.label_smoothed_anchor_enabled():
-            base = self._rolling_anchor_prices(df)
-        else:
-            base = df["price"]
-        base = base.replace(0, np.nan)
+        # The training label divides by the raw quote observed on the anchor day.
+        base = df["price"].replace(0, np.nan)
 
         # Which rows the two bases agree on, computed BEFORE the arm above can
         # matter and independently of it. This travels with the frame so CV can
@@ -5321,12 +4275,12 @@ class ItemForecaster:
         #
         # This is the DENOMINATOR half of the same incoherence
         # `2026-08-11-conformal-centre-follows-serving.md` fixed for the CENTRE.
-        # It is deliberately NOT the `LABEL_SMOOTHED_ANCHOR` arm: that one moves
-        # the training label, which hands the model `p[d]/S[d]` as a factor it
-        # can read at the anchor, and it was measured and rejected
+        # It deliberately does not move the training label: a smoothed label
+        # hands the model `p[d]/S[d]` as a factor it can read at the anchor, and
+        # that was measured and rejected
         # (`2026-08-11-smoothed-anchor-label-measured.md`). q_hat is post-hoc --
         # it changes a band width and nothing the model learns.
-        cal_base = base if self.label_smoothed_anchor_enabled() else self._rolling_anchor_prices(df).replace(0, np.nan)
+        cal_base = self._rolling_anchor_prices(df).replace(0, np.nan)
         df[calibration_target_col(horizon)] = (df[f"target_{horizon}d"] - cal_base) / cal_base * 100
         # Winsorize extreme returns at ±500% to prevent API corruption artifacts
         # from polluting gradient estimates. The audit found 11,044 jumps >1000%,
@@ -5873,36 +4827,13 @@ class ItemForecaster:
         if self.TIER_LEAD_GROUP not in skip:
             df = self._add_tier_lead_features(df)
 
-        if self.ORDERBOOK_GROUP not in skip:
-            df = self._compute_orderbook_features(df)
-
         # Define feature columns (exclude metadata and target columns)
-        self.feature_cols = self._select_feature_cols(df, self.HORIZONS, self._active_shelved_features())
+        self.feature_cols = self._select_feature_cols(df, self.HORIZONS, self.SHELVED_FEATURES)
 
         # Restrict to the allowlisted groups and prune correlated columns,
         # in the cheaper order.
         self._reduce_feature_cols(df)
         self._base_feature_cols = list(self.feature_cols)
-
-        # Before the cross-sectional rank transform, so a masked cell is ranked
-        # as missing rather than ranked and then blanked.
-        self._apply_break_mask(df, self.feature_cols, served=False)
-
-        # After the allowlist and the prune, so the transform runs over the ~33
-        # surviving columns rather than all 123. Two consequences worth stating:
-        # the >0.95 correlation prune therefore decides on RAW values, and
-        # feature_medians (computed later, at :4034) is the median of the
-        # TRANSFORMED column -- which is what serving needs, since the booster is
-        # fitted on ranks.
-        if self.cross_sectional_rank_enabled():
-            skipped: list[str] = []
-            df = self._apply_cross_sectional_ranks(df, self.feature_cols, skipped_out=skipped)
-            # Recorded, and mirrored onto the artifact fields for the same
-            # reason as the cohort floor: after training, this process IS the
-            # artifact, and predict has to follow this run's decision rather
-            # than whatever load_models() read beforehand.
-            self._train_xs_rank_skipped = skipped
-            self._artifact_xs_rank_skipped = skipped
 
         # Downcast features to float32 to halve feature matrix memory
         for col in self.feature_cols:
@@ -6286,7 +5217,6 @@ class ItemForecaster:
                 "exceedance_head": self.exceedance_head_enabled(),
                 "anomaly_gbm": self.anomaly_gbm_enabled(),
                 "feature_native_nan": self.feature_native_nan_enabled(),
-                "break_aware_lookbacks": self.break_aware_lookbacks_enabled(),
             }
         ):
             df = self.build_training_data(
@@ -6297,18 +5227,13 @@ class ItemForecaster:
                 universe="train",
             )
 
-            # Recorded into the artifact because the rank transform's output is a
-            # function of WHICH items are in the cross-section, and predict's frame
-            # is not this one. See _reference_cohort_mask.
+            # Recorded into the artifact so the replay can report the floor the
+            # model was trained under.
             self._train_min_median_price = min_median_price
-            self._train_cohort_items = int(df["item_id"].nunique())
-            # After training, the in-memory model IS the artifact, so the predict
-            # path's cohort lookup has to see this run's floor rather than the one
-            # belonging to whatever was loaded from cache beforehand. Without this,
-            # train-then-predict in one process reads a stale (or absent) floor and
-            # either refuses to serve or ranks against the wrong cohort.
+            # After training, the in-memory model IS the artifact, so a
+            # train-then-predict in one process must see this run's floor rather
+            # than the one belonging to whatever was loaded from cache.
             self._artifact_min_median_price = min_median_price
-            self._artifact_cohort_items = self._train_cohort_items
 
             self.horizon_feature_cols = {}
 
@@ -6390,14 +5315,10 @@ class ItemForecaster:
         # voided); reuses the direction head's tree params and served-cohort
         # reweighting. None where <2 classes survive (a degenerate horizon).
         #
-        # Trained when EITHER the band uses it as a scale (EXCEEDANCE_SCALE) OR
-        # it is served as a disclosed output (EXCEEDANCE_HEAD). The two are
-        # decoupled: the band's q_hat only becomes exceedance-based when the OOF
-        # exceed_p is computed in the CV path (gated on EXCEEDANCE_SCALE alone,
-        # a matched pair), whereas the served `exceed_p` field needs only a head
-        # in the artifact. With both flags off no head is fit and the artifact is
-        # byte-identical to the pre-Phase-2 one.
-        if self.exceedance_scale_enabled() or self.exceedance_head_enabled():
+        # Trained when it is served as a disclosed output (EXCEEDANCE_HEAD). The
+        # served `exceed_p` field needs only a head in the artifact; with the
+        # flag off no head is fit.
+        if self.exceedance_head_enabled():
             _exc_start = time.time()
             X_exc = self._exceedance_feature_matrix(train_set, self.feature_cols)
             X_exc_clean = X_exc.replace([np.inf, -np.inf], np.nan)
@@ -6533,13 +5454,6 @@ class ItemForecaster:
                 r_dval_kw = dict(params=r_ds_params)
                 if r_val_weights is not None:
                     r_dval_kw["weight"] = r_val_weights
-                # The same offset as the global fit. predict() prefers regime
-                # models over the global one, so a regime booster trained
-                # without it would be the thing actually served.
-                r_train_offset = self._naive_offset(r_train)
-                if r_train_offset is not None:
-                    r_dtrain_kw["init_score"] = r_train_offset
-                    r_dval_kw["init_score"] = self._naive_offset(r_val)
                 r_dtrain = lgb.Dataset(r_X_train, r_y_train, **r_dtrain_kw)
                 r_dval = lgb.Dataset(r_X_val, r_y_val, reference=r_dtrain, **r_dval_kw)
                 # Construct eagerly for the same reason as the global
@@ -6954,23 +5868,6 @@ class ItemForecaster:
                     f"{rank_ic_summary['rank_ic_dates']} date-folds. "
                     "<- RANK ARMS ON THIS LINE."
                 )
-            # C2 lambdarank arm, read on the CLEAN ANCHOR cohort against both
-            # bars: beat the naive baseline AND the q50's own ordering.
-            if rank_ic_summary["mean_lr_rank_ic_tied"] is not None:
-                lr_vs_naive = rank_ic_summary["lr_rank_ic_edge_vs_naive_tied"]
-                lr_vs_q50 = rank_ic_summary["lr_rank_ic_edge_vs_q50_tied"]
-                logger.info(
-                    "  Cross-sectional (>=$1, CLEAN ANCHOR) LAMBDARANK: "
-                    f"rank_ic={rank_ic_summary['mean_lr_rank_ic_tied']} | "
-                    f"edge vs naive={lr_vs_naive}, vs q50={lr_vs_q50} -- "
-                    "PASS needs BOTH > 0."
-                )
-                if not (lr_vs_naive and lr_vs_naive > 0 and lr_vs_q50 and lr_vs_q50 > 0):
-                    logger.warning(
-                        f"  {horizon}d LAMBDARANK does not clear both bars "
-                        f"on the clean-anchor cohort (vs naive={lr_vs_naive}, "
-                        f"vs q50={lr_vs_q50}) -- no served step is licensed."
-                    )
             if edge_vs_constant is not None and edge_vs_constant <= 0:
                 logger.warning(
                     f"  {horizon}d quantile sign does NOT beat the constant "
@@ -7117,13 +6014,6 @@ class ItemForecaster:
             # Replace INF with NaN before imputation (division-by-zero artifacts)
             X_train_pre = train_set[self.feature_cols].replace([np.inf, -np.inf], np.nan)
             feature_medians = X_train_pre.median()
-            if self.exceedance_meta_enabled():
-                meta_cols = [
-                    c for c in self.BYMYKEL_META_FEATURES if c in train_set.columns and c not in self.feature_cols
-                ]
-                if meta_cols:
-                    meta_medians = train_set[meta_cols].replace([np.inf, -np.inf], np.nan).median()
-                    feature_medians = pd.concat([feature_medians, meta_medians])
             self.feature_medians = feature_medians
             X_train = self._impute_features(X_train_pre, feature_medians)
             y_train = train_set[f"target_return_{horizon}d"]
@@ -7149,16 +6039,6 @@ class ItemForecaster:
             dval_kw = dict(params=ds_params)
             if val_weights is not None:
                 dval_kw["weight"] = val_weights
-            # N1: boost from `-return_1d` when the instrument is on, so the
-            # boosters fit the residual to the naive predictor. Set on `dval`
-            # too, or the early-stopping/Optuna metric scores the residual
-            # against the un-offset target. Every consumer of these models'
-            # output has to add the offset back -- see _naive_offset_served.
-            train_offset = self._naive_offset(train_set)
-            val_offset = self._naive_offset(val_set)
-            if train_offset is not None:
-                dtrain_kw["init_score"] = train_offset
-                dval_kw["init_score"] = val_offset
             dtrain = lgb.Dataset(X_train, y_train, **dtrain_kw)
             dval = lgb.Dataset(X_val, y_val, reference=dtrain, **dval_kw)
             # Construct eagerly (single-threaded) so the ensemble
@@ -7179,14 +6059,6 @@ class ItemForecaster:
                 # calibration records come from, and they have to be unseen.
                 logger.info(f"  Reusing cached HP for {horizon}d (Optuna skipped)...")
                 _warm_retrain = True
-                if train_offset is not None:
-                    logger.warning(
-                        f"  ⚠ {horizon}d is boosting from -return_1d "
-                        f"(NAIVE_INIT_SCORE=1) on hyperparameters selected "
-                        f"against the UN-offset target. Read the sign of "
-                        f"rank_ic_edge from this run, but confirm the size with "
-                        f"FORCE_HP_SEARCH=1 before believing it."
-                    )
                 for q in self.QUANTILES:
                     bp = dict(cached_hp[q])
                     bp["max_bin"] = self.MAX_BIN
@@ -7250,10 +6122,6 @@ class ItemForecaster:
                             boosting_type=boosting_type,
                             n_trials=hz_trials,
                             horizon=horizon,
-                            # Or the search would select hyperparameters for a
-                            # target the fit below does not have.
-                            train_offset=train_offset,
-                            val_offset=val_offset,
                         )
 
                 for q in self.QUANTILES:
@@ -7405,7 +6273,6 @@ class ItemForecaster:
                         n_shuffles=20,
                         min_drop_pp=0.5,
                         significance_level=0.05,
-                        offset=val_offset,
                     )
                     self.cv_results[horizon]["feature_validation"] = fv
                     failed = [g for g, r in fv.items() if not r["passed"]]
@@ -7685,8 +6552,6 @@ class ItemForecaster:
         mean_naive = _mean("naive_rank_ic")
         mean_tied = _mean("rank_ic_tied")
         mean_naive_tied = _mean("naive_rank_ic_tied")
-        mean_lr = _mean("lr_rank_ic")
-        mean_lr_tied = _mean("lr_rank_ic_tied")
         return {
             "mean_rank_ic": mean_rank_ic,
             "mean_naive_rank_ic": mean_naive,
@@ -7694,10 +6559,6 @@ class ItemForecaster:
             "mean_rank_ic_tied": mean_tied,
             "mean_naive_rank_ic_tied": mean_naive_tied,
             "rank_ic_edge_vs_naive_tied": _edge(mean_tied, mean_naive_tied),
-            "mean_lr_rank_ic": mean_lr,
-            "mean_lr_rank_ic_tied": mean_lr_tied,
-            "lr_rank_ic_edge_vs_naive_tied": _edge(mean_lr_tied, mean_naive_tied),
-            "lr_rank_ic_edge_vs_q50_tied": _edge(mean_lr_tied, mean_tied),
             "tied_rows": sum(int(m.get("n_tied") or 0) for m in fold_metrics),
             "tied_dates": sum(int(m.get("rank_ic_tied_dates") or 0) for m in fold_metrics),
             "rank_ic_dates": sum(int(m.get("rank_ic_dates") or 0) for m in fold_metrics),
@@ -7764,19 +6625,13 @@ class ItemForecaster:
             "n_ask_sources",
             # Raw sidecar columns from _attach_sidecars. Each maps to
             # _feature_group()'s "other" bucket, which the default
-            # allowlist drops -- but the BID/STATTRAK A/B widens the
-            # allowlist to admit "other", and buff_listing_count has no
-            # gating flag at all (dense in training, NULL at serving:
-            # availability leakage). Only the derived, flag-gated
-            # columns (bid_ask_spread, bid_present, st_premium_present,
-            # the volume_* features) may ever be selectable; the raw
-            # sidecar literals must not be. steam_sale_median is the
+            # allowlist drops -- but an A/B can widen the
+            # allowlist to admit "other". Only the derived columns (the
+            # volume_* features) may ever be selectable; the raw sidecar
+            # literals must not be. steam_sale_median is the
             # volume panel's helper price column, not a feature. (The
             # raw "volume" column was already excluded above, alongside
             # "price" -- unrelated to this addition.)
-            "buff_bid",
-            "st_premium",
-            "buff_listing_count",
             "steam_sale_median",
             # The clean-cohort mask. `prepare_targets` adds it after
             # this runs and the dtype filter below would drop a bool
@@ -7817,14 +6672,8 @@ class ItemForecaster:
         allowlist = set(self.FEATURE_GROUP_ALLOWLIST or [])
         if not allowlist:
             return set()
-        if self.bymykel_metadata_enabled():
-            allowlist.add(self.BYMYKEL_META_GROUP)
         if self.tier_lead_enabled():
             allowlist.add(self.TIER_LEAD_GROUP)
-        if self._supply_churn_features_enabled():
-            allowlist.add(self.SUPPLY_CHURN_GROUP)
-        if self._orderbook_enabled():
-            allowlist.add(self.ORDERBOOK_GROUP)
         return set(self.ALL_FEATURE_GROUPS) - allowlist - {"other"}
 
     def _reduce_feature_cols(self, df: pd.DataFrame) -> None:
@@ -7842,14 +6691,8 @@ class ItemForecaster:
         restores the old order.
         """
         allowlist = list(self.FEATURE_GROUP_ALLOWLIST or [])
-        if allowlist and self.bymykel_metadata_enabled():
-            allowlist.append(self.BYMYKEL_META_GROUP)
         if allowlist and self.tier_lead_enabled():
             allowlist.append(self.TIER_LEAD_GROUP)
-        if allowlist and self._supply_churn_features_enabled():
-            allowlist.append(self.SUPPLY_CHURN_GROUP)
-        if allowlist and self._orderbook_enabled():
-            allowlist.append(self.ORDERBOOK_GROUP)
 
         def _allow():
             if not allowlist:
@@ -8361,20 +7204,6 @@ class ItemForecaster:
     #: docs/changelog/2026-08-26-climatology-shrink-k-re-swept.md
     CLIMATOLOGY_SHRINK_K = 320
 
-    #: Regime-reactive clip bounds (CLIMATOLOGY_REACTIVE=1): the fast/slow EWMA
-    #: vol ratio is clipped to this range before it modulates the static
-    #: climatology level, so one wild quote cannot blow the band up or a
-    #: stale-flat run collapse it.
-    CLIMATOLOGY_REACTIVE_LO = 0.5
-    CLIMATOLOGY_REACTIVE_HI = 2.0
-    #: Date-aware EWMA halflives (days) for the reactive multiplier's numerator
-    #: (fast, reactive to a spike) and denominator (slow, the item's own recent
-    #: baseline). Fast << slow so the ratio self-normalises per item near the
-    #: anchor. Fast ~9d reacts within ~1-2 weeks; the v1 arm's 60d rolling std
-    #: was refuted for lagging through calm periods after a spike.
-    CLIMATOLOGY_REACTIVE_FAST_HL = "9D"
-    CLIMATOLOGY_REACTIVE_SLOW_HL = "45D"
-
     #: Fewest usable (p_raw, y) pairs an isotonic calibrator may be fitted on.
     #: Below this the stepwise map is decided by a handful of tail draws and
     #: would memorise noise into the served probability. Refuse (serve raw)
@@ -8582,8 +7411,7 @@ class ItemForecaster:
         loaded exceedance head — FLAG-INDEPENDENT.
 
         This is the disclosed product signal, not the band denominator, so it does
-        not read `_exceedance_scale_served`: whenever a head is present it is
-        served, whether the band uses climatology, sigma, or the exceedance scale.
+        not depend on the band scale: whenever a head is present it is served.
         A magnitude signal, never a directional call (invariant 4). Missing head
         features are filled from `feature_medians`, exactly as the band-scale path
         does.
@@ -8627,23 +7455,9 @@ class ItemForecaster:
         if self._climatology_scale_served():
             clim = self._climatology_scale_for_rows(horizon, rows)
             if clim is not None:
-                # Regime-reactive modulation, following the artifact (matched
-                # pair). A missing baseline table => static scale, unchanged.
-                if self._climatology_reactive_served():
-                    mult = self._climatology_reactive_multiplier(rows)
-                    if mult is not None:
-                        clim = clim * mult
                 return clim
             # Flag on but no table for this horizon: fall through to sigma, which
             # is coherent because q_hat was then calibrated on sigma too.
-
-        # Exceedance scale takes precedence and follows the ARTIFACT: q_hat was
-        # calibrated against sigma * sqrt(p_exceed) iff `_exceedance_scale_served`,
-        # so applying it on any other artifact would serve a mismatched q_hat.
-        if self._exceedance_scale_served():
-            p = self.exceedance_probability(horizon, rows, calibrated=False)
-            if p is not None:
-                return np.asarray(sigma, dtype=float) * np.sqrt(p)
 
         return None
 
@@ -8719,22 +7533,22 @@ class ItemForecaster:
         """
         found = meta.get("model_artifact_version")
         if found == self.MODEL_ARTIFACT_VERSION:
-            # Same version, but the ByMykel bundle changes the feature SET
-            # without changing the meaning of any persisted field, so the
-            # version alone cannot catch it. A booster trained with the nine
-            # columns, loaded with the flag off, would be scored against a
-            # feature matrix that no longer has them -- a train/serve mismatch
-            # of exactly the kind the v3 and v4 bumps exist to prevent.
-            saved = bool(meta.get("bymykel_metadata", False))
-            if saved != self.bymykel_metadata_enabled():
+            # Same version, but an artifact trained with the (since removed)
+            # ByMykel metadata columns needs a feature matrix this code can no
+            # longer build, so the version alone cannot catch it.
+            if bool(meta.get("cross_sectional_rank", False)):
                 raise IncompatibleModelArtifact(
-                    f"saved model artifact was trained with "
-                    f"BYMYKEL_METADATA={'1' if saved else '0'} but this process "
-                    f"has it {'on' if self.bymykel_metadata_enabled() else 'off'}. "
-                    f"The feature set differs by the nine ByMykel metadata "
-                    f"columns, so loading it would serve a booster against a "
-                    f"feature matrix it was not trained on. Retrain, or match "
-                    f"the flag."
+                    "saved model artifact was trained on within-date rank-"
+                    "transformed features (CROSS_SECTIONAL_RANK=1), which this "
+                    "code no longer applies, so serving it would feed the "
+                    "booster raw values from a different input space. Retrain."
+                )
+            if bool(meta.get("bymykel_metadata", False)):
+                raise IncompatibleModelArtifact(
+                    "saved model artifact was trained with the ByMykel metadata "
+                    "columns (BYMYKEL_METADATA=1), which this code no longer "
+                    "builds, so loading it would serve a booster against a "
+                    "feature matrix it was not trained on. Retrain."
                 )
             return
         raise IncompatibleModelArtifact(
@@ -8747,32 +7561,16 @@ class ItemForecaster:
         )
 
     def _calibration_returns(self, frame, horizon: int, fallback):
-        """The served-basis realised return for *frame*, for calibration only.
+        """The realised return q_hat is calibrated against: the training label.
 
-        Falls back to the training label when the column is absent, which is
-        what a frame built by a caller that predates `calibration_target_col`
-        looks like. That is a real degradation -- q_hat goes back to being
-        fitted in the raw-anchor basis and the band over-covers -- so it WARNS
-        rather than substituting quietly.
+        *frame* and the calibration column are no longer read; the signature is
+        kept for its callers.
         """
-        col = calibration_target_col(horizon)
-        if not self.conformal_served_basis_enabled():
-            # The shipped default. Named rather than silent: this IS the
-            # incoherence, and a reader of `conformal_basis` has to be able to
-            # tell "the arm is off" from "the frame had no column".
-            self.conformal_basis[horizon] = "raw_anchor"
-            return np.asarray(fallback, dtype=float)
-        if frame is not None and col in getattr(frame, "columns", ()):
-            self.conformal_basis[horizon] = "served"
-            return frame[col].to_numpy(dtype=float)
+        # The shipped default: the residual is measured against the training
+        # label (raw anchor quote). Named rather than silent, so a reader of
+        # `conformal_basis` can tell what basis q_hat was fitted on. The
+        # served-basis alternative was refuted 2026-08-12.
         self.conformal_basis[horizon] = "raw_anchor"
-        logger.warning(
-            f"  CONFORMAL_SERVED_BASIS=1 but the {horizon}d conformal set has "
-            f"no {col!r}: q_hat falls back to the TRAINING label, whose "
-            f"denominator is the raw anchor quote and not the smoothed anchor "
-            f"predict() quotes from. The arm is NOT in effect for this horizon. "
-            f"Rebuild the frame through prepare_targets()."
-        )
         return np.asarray(fallback, dtype=float)
 
     def _conformal_records(
@@ -8858,7 +7656,7 @@ class ItemForecaster:
             _, served_mid, _ = self._recenter_on_direction(mid, mid, mid, direction_class)
 
         centre = mid if served_mid is None else served_mid
-        # Out-of-fold exceedance probability, the band scale for EXCEEDANCE_SCALE.
+        # Out-of-fold exceedance probability, for the isotonic calibrator.
         # Positional like `row_index`: aligned to the same frame as `mid`.
         exc = None if exceed_p is None else np.asarray(exceed_p, dtype=float)
         if exc is not None and exc.shape[0] != mid.shape[0]:
@@ -8935,12 +7733,6 @@ class ItemForecaster:
                 f"be calibrated from the holdout. Refusing to serve an "
                 f"uncalibrated band."
             )
-        # N1's offset, or q_hat would be fitted on residuals to a mid the
-        # serving path does not use. This fallback path is already the weaker of
-        # the two calibrations; it must not also be on a different footing.
-        holdout_offset = self._naive_offset(val_set)
-        if holdout_offset is not None:
-            p50 = p50 + holdout_offset
         # Same reason, for the same served mid: predict() recentres on this
         # classifier's call, so the residual has to be measured there. The call
         # is IN-SAMPLE here — the classifier was fitted on the full training set,
@@ -8949,19 +7741,6 @@ class ItemForecaster:
         # incoherent one.
         holdout_clf = self.direction_models.get(horizon)
         holdout_cls = None if holdout_clf is None else holdout_clf.predict(X_val).argmax(axis=1)
-        # Exceedance scale from the served head — IN-SAMPLE, like holdout_cls
-        # above, because this last-resort path has no fold to hold out. The band
-        # under-covers here for the same reason it does for every other quantity;
-        # a coherent-but-optimistic scale beats none.
-        holdout_exceed = None
-        if self.exceedance_scale_enabled():
-            head = self.exceedance_models.get(horizon)
-            if head is not None:
-                exc_cols = head.feature_name()
-                X_exc_ho = val_set.reindex(columns=exc_cols, fill_value=0).replace([np.inf, -np.inf], np.nan)
-                if not self.feature_medians.empty:
-                    X_exc_ho = self._impute_features(X_exc_ho, self.feature_medians.reindex(exc_cols), served=False)
-                holdout_exceed = head.predict(X_exc_ho)
         records = self._conformal_records(
             p50,
             y_val.values,
@@ -8969,7 +7748,6 @@ class ItemForecaster:
             val_set["price"].values,
             direction_class=holdout_cls,
             residual_actual_ret=self._calibration_returns(val_set, horizon, y_val.values),
-            exceed_p=holdout_exceed,
             exceed_y=(
                 val_set[f"target_exceed_{horizon}d"].to_numpy(dtype=float)
                 if f"target_exceed_{horizon}d" in val_set.columns
@@ -9090,36 +7868,6 @@ class ItemForecaster:
         )
         return out
 
-    def _exceedance_learned_scale(self, horizon: int, records_df: pd.DataFrame, sigma) -> np.ndarray | None:
-        """`sigma * sqrt(p_exceed)` for the calibration rows, or None.
-
-        `p_exceed` is `records_df["exceed_p"]`, the OUT-OF-FOLD exceedance-head
-        probability the record builder attached per row (the CV path fits a
-        per-fold head so this is honest; the holdout path is in-sample and already
-        warns). Clipped to (1e-3, 1] so a zero probability cannot collapse the band
-        to zero width. Returns None when the flag is off, and None-with-a-WARNING
-        when the flag is on but the rows carry no probability — a q_hat fitted on
-        plain sigma is coherent, just not the arm that was asked for.
-        """
-        if not self.exceedance_scale_enabled():
-            return None
-        if "exceed_p" not in records_df.columns:
-            logger.warning(
-                f"  {horizon}d EXCEEDANCE_SCALE=1 but the calibration rows carry "
-                f"no out-of-fold exceed_p (the head may have degenerated to <2 "
-                f"classes on every fold) — q_hat falls back to plain sigma and the "
-                f"arm is NOT in effect for this horizon."
-            )
-            return None
-        p = np.clip(records_df["exceed_p"].to_numpy(dtype=float), 1e-3, 1.0)
-        logger.info(
-            f"  {horizon}d exceedance scale: sigma * sqrt(p_exceed) on "
-            f"{p.size:,} calibration rows (p median {np.median(p):.3f}) — q_hat "
-            f"is DIMENSIONALLY TIED to it and must never be compared with a "
-            f"plain-sigma q_hat."
-        )
-        return np.asarray(sigma, dtype=float) * np.sqrt(p)
-
     @staticmethod
     def _price_tier_array(prices) -> np.ndarray:
         """Vectorized `backtest.scoring.price_tier` (liquidity bands)."""
@@ -9176,32 +7924,6 @@ class ItemForecaster:
             out[k] = v if np.isfinite(v) else g
         return out
 
-    def _climatology_reactive_multiplier(self, rows: pd.DataFrame):
-        """Per-row `clip(ewm_reactive_fast / ewm_reactive_slow, LO, HI)`, or None.
-
-        The static climatology scale is one level per item; this is the timing
-        multiplier that flexes it with how the item's RECENT realised vol
-        (`ewm_reactive_fast`, a short-halflife date-aware EWMA of |return_1d|)
-        compares to its OWN baseline (`ewm_reactive_slow`, a long-halflife EWMA).
-        Both are trailing and computed near the row's date, so the ratio is 1.0
-        when recent vol equals the item's norm (byte-identical to static
-        climatology), <1 on a genuinely calm day and >1 on a spike — self-
-        normalising per item, with no calibration-era baseline and no dependence
-        on the lagging 60d sigma (both defects the v1 arm was refuted for).
-
-        Stateless: it reads two columns and stores nothing. Returns None when the
-        frame lacks them (a stale engineered cache / older artifact), which tells
-        `band_scale` and the fit path to serve the static scale unchanged. A
-        non-finite or non-positive baseline leaves that row neutral (1.0)."""
-        if "ewm_reactive_fast" not in rows.columns or "ewm_reactive_slow" not in rows.columns:
-            return None
-        fast = rows["ewm_reactive_fast"].to_numpy(dtype=float)
-        slow = rows["ewm_reactive_slow"].to_numpy(dtype=float)
-        ok = (slow > 0) & np.isfinite(slow) & np.isfinite(fast)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = np.where(ok, fast / slow, 1.0)
-        return np.clip(ratio, self.CLIMATOLOGY_REACTIVE_LO, self.CLIMATOLOGY_REACTIVE_HI)
-
     def _fit_climatology_scale(self, horizon: int, records_df: pd.DataFrame, feature_frame: pd.DataFrame | None):
         """Per-item climatology scale for the calibration rows, or None.
 
@@ -9231,20 +7953,6 @@ class ItemForecaster:
         self.climatology_scale[horizon] = {"table": table, "tier_pool": tier_pool, "global": g}
         rows = feature_frame.loc[records_df["row_index"].to_numpy()]
         scale = self._climatology_lookup(horizon, rows["item_id"].to_numpy(), rows["price"].to_numpy())
-        # Regime-reactive arm: fold the fast/slow-EWMA multiplier (read from the
-        # calibration rows' engineered columns) into the scale q_hat is
-        # calibrated against, so serving (matched pair) is coherent. Stateless —
-        # the columns ride the frame at serve time too.
-        if self.climatology_reactive_enabled():
-            mult = self._climatology_reactive_multiplier(rows)
-            if mult is not None:
-                scale = scale * mult
-            else:
-                logger.warning(
-                    f"  {horizon}d CLIMATOLOGY_REACTIVE=1 but the calibration "
-                    f"rows lack ewm_reactive_fast/slow — the reactive multiplier "
-                    f"is NOT in effect (static climatology q_hat)."
-                )
         logger.info(
             f"  {horizon}d climatology scale: {len(table):,} items, "
             f"median {float(np.nanmedian(scale)):.3f} on {scale.size:,} "
@@ -9283,14 +7991,7 @@ class ItemForecaster:
         resid = records_df["residual_pct"].to_numpy(dtype=float)
         sigma = records_df["sigma"].to_numpy(dtype=float)
 
-        if self.exceedance_scale_enabled() and self.sigma_exponent_enabled():
-            raise RuntimeError(
-                "EXCEEDANCE_SCALE=1 is set alongside SIGMA_EXPONENT. They are "
-                "alternative band denominators, not layers — each redefines the "
-                "scale q_hat is calibrated against, and composing them serves a "
-                "q_hat in the wrong units. Pick one."
-            )
-        if self.climatology_scale_enabled() and (self.sigma_exponent_enabled() or self.exceedance_scale_enabled()):
+        if self.climatology_scale_enabled() and self.sigma_exponent_enabled():
             raise RuntimeError(
                 "CLIMATOLOGY_SCALE=1 is set alongside another band-scale flag. "
                 "They are alternative band denominators, not layers — each "
@@ -9303,11 +8004,7 @@ class ItemForecaster:
         # dimensionally tied to it. Takes precedence; the others are off by the
         # guards above when it is on.
         climatology = self._fit_climatology_scale(horizon, records_df, feature_frame)
-        # sigma * sqrt(p_exceed), from the OUT-OF-FOLD probabilities the record
-        # builder attached (`exceed_p`). It is a full `learned_scale` denominator,
-        # so beta stays neutral below and q_hat is dimensionally tied to it.
-        exceedance = None if climatology is not None else self._exceedance_learned_scale(horizon, records_df, sigma)
-        learned = climatology if climatology is not None else exceedance
+        learned = climatology
 
         # The exponent, fitted on the SAME rows q_hat is, and stored in the same
         # breath. Nothing between these two statements may raise or return, or an
@@ -9788,9 +8485,6 @@ class ItemForecaster:
                 # this frame carries.
                 self._save_engineered_cache(df)
 
-        # After the cache write, so the cached frame stays flag-independent.
-        self._apply_break_mask(df, self.feature_cols, served=True)
-
         # Both gated transforms run BEFORE alignment, and must: alignment adds a
         # missing column as NaN and the median fill downstream turns that into a
         # constant, so a frame that reached here without them would be served
@@ -9810,55 +8504,6 @@ class ItemForecaster:
                 f"built with TIER_LEAD_FEATURE off; delete it (or set "
                 f"ENGINEERED_CACHE=0) and re-run rather than serving a "
                 f"median-filled constant."
-            )
-
-        # Over the concatenated frame, so the within-date cross-section is every
-        # eligible item -- not the chunk. The chunked path returns per-item tails
-        # of PREDICT_TAIL_ROWS, which still holds every item at the latest date,
-        # and the latest date is the only one predict reads (`groupby.last()`
-        # below).
-        #
-        # But NOT over every eligible item as the ranking POPULATION: training
-        # ranks the >= $1 cohort (916 items of 5,536 on the 2026-08-10 frame)
-        # and this frame is unfiltered, so the cohort goes in as the reference
-        # and the rest are placed within it. Ranking the pooled frame was the
-        # defect recorded in
-        # docs/changelog/2026-08-10-instrument-panel-first-read.md.
-        if self._cross_sectional_rank_served():
-            if self._artifact_min_median_price is None:
-                raise RuntimeError(
-                    "the loaded artifact enables the cross-sectional rank "
-                    "transform but records no `train_min_median_price`, so the "
-                    "cohort its percentiles are relative to cannot be "
-                    "reconstructed. Retrain rather than serve percentiles from "
-                    "a population the booster never saw."
-                )
-            # [] is a real answer ("nothing was skipped"); None is not.
-            if self._artifact_xs_rank_skipped is None:
-                raise RuntimeError(
-                    "the loaded artifact enables the cross-sectional rank "
-                    "transform but records no `xs_rank_skipped_cols`. The "
-                    "date-constant skip would then be re-derived from the "
-                    "predict frame, which ranks a different set of columns "
-                    "than training did (run 31440424106: 31/32 against 32/32). "
-                    "Retrain."
-                )
-            cohort = self._reference_cohort_mask(df)
-            n_cohort = df.loc[cohort, "item_id"].nunique()
-            n_all = df["item_id"].nunique()
-            logger.info(
-                f"  cross-sectional rank reference: {n_cohort:,}/{n_all:,} items "
-                f"at the artifact's >= ${self._artifact_min_median_price:g} floor"
-            )
-            trained = self._artifact_cohort_items
-            if trained and abs(n_cohort - trained) > 0.25 * trained:
-                logger.warning(
-                    f"  ⚠ the served cohort is {n_cohort:,} items against "
-                    f"{trained:,} at training — a >25% move means the frames "
-                    f"disagree about the universe, not that the market changed"
-                )
-            df = self._apply_cross_sectional_ranks(
-                df, list(self.feature_cols), reference_mask=cohort, skip_cols=self._artifact_xs_rank_skipped
             )
 
         # Align features with training columns (add missing, drop extras)
@@ -10047,16 +8692,6 @@ class ItemForecaster:
         # Models predict percentage returns (e.g. 5.0 means +5%); the
         # conversion to price levels happens per item further below.
         p50_ret = preds[0.5]
-
-        # N1: a booster fitted with `init_score = -return_1d` emits the
-        # RESIDUAL to that baseline, so the served level is the residual plus
-        # the baseline. Read off the artifact, not the environment — a warm
-        # daily run that lost the env var would otherwise publish residuals
-        # as forecasts with nothing in the output to give it away.
-        # `latest_rows` is X_batch's source frame, so this is positional.
-        naive_offset = self._naive_offset_served(ctx.latest_rows)
-        if naive_offset is not None:
-            p50_ret = p50_ret + naive_offset
 
         # Median from the single p50 model; band from locally-weighted split
         # conformal (sigma_arr, computed once above). A band symmetric about
@@ -10544,15 +9179,6 @@ class ItemForecaster:
             dval_kw = dict(params=ds_params)
             if val_w is not None:
                 dval_kw["weight"] = val_w
-            # N1's offset. `fold_val_offset` is added back to every prediction
-            # below, so rank_ic, the fold DA, the PT records and the conformal
-            # residuals all describe `model + baseline` -- the same quantity
-            # predict() serves -- rather than the residual on its own.
-            fold_train_offset = self._naive_offset(train_df)
-            fold_val_offset = self._naive_offset(val_df)
-            if fold_train_offset is not None:
-                dtrain_kw["init_score"] = fold_train_offset
-                dval_kw["init_score"] = fold_val_offset
             dtrain = lgb.Dataset(X_train, y_train, **dtrain_kw)
             dval = lgb.Dataset(X_val, y_val, reference=dtrain, **dval_kw)
 
@@ -10585,8 +9211,6 @@ class ItemForecaster:
                     callbacks=fold_callbacks,
                 )
                 fold_pred = model.predict(X_val)
-                if fold_val_offset is not None:
-                    fold_pred = fold_pred + fold_val_offset
                 lgb_preds.append(fold_pred)
 
                 pred = lgb_preds[0]
@@ -10747,20 +9371,6 @@ class ItemForecaster:
                         naive_pred, actual_returns, val_df["date"], tied_served
                     )
 
-            # C2: a within-date ranker on the same folds, read against the same
-            # naive baseline and (primarily) the same tied cohort. Its scores are
-            # ordinal — DA/MAE are undefined — so only rank IC is stored.
-            lr_rank_ic = lr_rank_ic_tied = None
-            lr_rank_ic_dates = lr_rank_ic_tied_dates = 0
-            if self._lambdarank_enabled():
-                lr_scores = self._lambdarank_fold_scores(train_df, val_df, horizon, per_quantile_params)
-                lr_rank_ic, lr_rank_ic_dates = self._within_date_rank_ic_detail(
-                    lr_scores, actual_returns, val_df["date"], served
-                )
-                lr_rank_ic_tied, lr_rank_ic_tied_dates = self._within_date_rank_ic_detail(
-                    lr_scores, actual_returns, val_df["date"], tied_served
-                )
-
             fold_metrics.append(
                 {
                     "fold": fold_id + 1,
@@ -10785,10 +9395,6 @@ class ItemForecaster:
                     "naive_rank_ic_tied": naive_rank_ic_tied,
                     "rank_ic_tied_dates": rank_ic_tied_dates,
                     "n_tied": int(tied_served.sum()),
-                    "lr_rank_ic": lr_rank_ic,
-                    "lr_rank_ic_dates": lr_rank_ic_dates,
-                    "lr_rank_ic_tied": lr_rank_ic_tied,
-                    "lr_rank_ic_tied_dates": lr_rank_ic_tied_dates,
                 }
             )
 
@@ -10804,19 +9410,12 @@ class ItemForecaster:
             if pred_cls is not None:
                 pt_records_clf.extend(self._direction_records_from_classes(pred_cls, actual_cls, val_df["date"]))
 
-            # Out-of-fold exceedance probability for the band scale
-            # (EXCEEDANCE_SCALE) AND for the isotonic calibrator + Brier /
-            # reliability report below. Fit ON THIS FOLD's train and predict on
-            # its held-out val, so the p that scales q_hat — and the (p, y)
-            # pairs the calibrator is fitted on — never saw the rows they
-            # describe: the same cross-fit honesty the learned scale needs,
-            # gotten here for free because the fold split already holds val
-            # out. Gated on EITHER flag that trains the head: with
-            # EXCEEDANCE_HEAD=1 (production: disclosed move_odds on a
-            # climatology band) the scale gate alone would leave no OOF p and
-            # the head would serve uncalibrated with no Brier anywhere.
+            # Out-of-fold exceedance probability for the isotonic calibrator +
+            # Brier / reliability report below. Fit ON THIS FOLD's train and
+            # predict on its held-out val, so the (p, y) pairs the calibrator is
+            # fitted on never saw the rows they describe.
             fold_exceed_p = None
-            if self.exceedance_scale_enabled() or self.exceedance_head_enabled():
+            if self.exceedance_head_enabled():
                 # Raise, don't KeyError: the flags are environment-read, so a
                 # leaked EXCEEDANCE_HEAD=1 (import-time setdefault did exactly
                 # this to 25 tests) otherwise surfaces as a bare KeyError with
@@ -10824,7 +9423,7 @@ class ItemForecaster:
                 _exc_col = f"target_exceed_{horizon}d"
                 if _exc_col not in train_df.columns:
                     raise RuntimeError(
-                        f"EXCEEDANCE_HEAD/EXCEEDANCE_SCALE is on but the frame has no "
+                        f"EXCEEDANCE_HEAD is on but the frame has no "
                         f"`{_exc_col}` column, so the exceedance head cannot train. "
                         f"Frames from prepare_targets always carry it; a frame without "
                         f"it means the flags are on where they were never intended."
@@ -10965,100 +9564,6 @@ class ItemForecaster:
         Set CV_DIAGNOSTIC_CLASSIFIER=1 to restore mean_classifier_acc_ge1.
         """
         return os.environ.get("CV_DIAGNOSTIC_CLASSIFIER", "0") != "0"
-
-    LAMBDARANK_BINS = 8
-
-    @staticmethod
-    def _lambdarank_enabled() -> bool:
-        """Whether CV also fits a within-date `lambdarank` ranker per fold.
-
-        Default OFF. Pure diagnostic (C2): the ranker's scores are read through
-        `_within_date_rank_ic_detail` on the SAME folds as the q50, so its rank
-        IC is directly comparable, and no served artifact consumes it. The read
-        that decides it is the TIED cohort, where `p[d]/S[d] == 1` — a pooled
-        rank-IC win is contaminated by the anchor-deviation factor a ranker will
-        happily order on, which is what made `xs_rank` a serving mirage. Set
-        LAMBDARANK=1. See
-        `docs/specs/2026-08-13-lambdarank-diagnostic-design.md`.
-        """
-        return os.environ.get("LAMBDARANK") == "1"
-
-    @staticmethod
-    def _lambdarank_labels(dates, y, k):
-        """Graded relevance + LightGBM `group` vector for a ranking Dataset.
-
-        `dates` must arrive sorted so equal dates are contiguous (the trainer
-        sorts). Relevance is the WITHIN-date rank of the forward return bucketed
-        into `k` graded levels — a global bucketing would re-import the market
-        factor as relevance. `group` is the per-date row count, summing to
-        `len(y)`. A single-row or all-equal date has nothing to rank and
-        collapses to relevance 0, contributing no pairwise signal.
-        """
-        from scipy.stats import rankdata
-
-        darr = np.asarray(dates)
-        yv = np.asarray(y, dtype=float)
-        rel = np.zeros(len(yv), dtype=np.int32)
-        group = []
-        start = 0
-        n_all = len(darr)
-        for i in range(1, n_all + 1):
-            if i == n_all or darr[i] != darr[start]:
-                n = i - start
-                group.append(n)
-                gy = yv[start:i]
-                if n > 1 and np.ptp(gy) > 0:
-                    r = rankdata(gy, method="average")  # 1..n, ties averaged
-                    rel[start:i] = np.clip(np.floor((r - 1) / n * k), 0, k - 1).astype(np.int32)
-                start = i
-        return rel, group
-
-    def _lambdarank_fold_scores(self, train_df, val_df, horizon, per_quantile_params):
-        """Per-fold within-date ranker scores on `val_df`, LAMBDARANK diagnostic.
-
-        Trains one `lambdarank` booster on the fold's train rows — query group =
-        the date's cross-section, relevance = within-date return bucket — and
-        returns its raw scores on `val_df` in `val_df` row order, so they align
-        with the same `served` / `tied_served` masks the q50 rank IC uses. The
-        ranker does NOT take N1's offset: its output is an ordinal score, not a
-        return, and the naive baseline it is read against is unchanged. HP mirror
-        the q50's tuned tree params, held fixed across arms for comparability; a
-        positive result must be re-sized with FORCE_HP_SEARCH=1.
-        """
-        k = self.LAMBDARANK_BINS
-        tcol = f"target_return_{horizon}d"
-        ts = train_df.sort_values("date", kind="stable")
-        feat = ts[self.feature_cols].replace([np.inf, -np.inf], np.nan)
-        med = feat.median()
-        X_tr = feat.fillna(med)
-        rel, group = self._lambdarank_labels(ts["date"].to_numpy(), ts[tcol].to_numpy(), k)
-        q50 = per_quantile_params.get(0.5, {})
-        params = {
-            "objective": "lambdarank",
-            "metric": "ndcg",
-            "label_gain": list(range(k)),
-            # Cover the whole cross-section, not the default top-30 NDCG — rank
-            # IC scores the full ordering.
-            "lambdarank_truncation_level": max(group) if group else k,
-            "boosting_type": self.BOOSTING_TYPE,
-            "max_bin": self.MAX_BIN,
-            "num_leaves": q50.get("num_leaves", 31),
-            "learning_rate": q50.get("learning_rate", 0.03),
-            "max_depth": q50.get("max_depth", 5),
-            "min_data_in_leaf": q50.get("min_data_in_leaf", 15),
-            "lambda_l1": q50.get("lambda_l1", 0.5),
-            "lambda_l2": q50.get("lambda_l2", 0.5),
-            "feature_fraction": q50.get("feature_fraction", 0.7),
-            "verbosity": -1,
-            "n_jobs": -1,
-            "random_state": 42,
-        }
-        ds = lgb.Dataset(X_tr, label=rel, group=group, params={"max_bin": self.MAX_BIN, "feature_pre_filter": False})
-        model = lgb.train(
-            params, ds, num_boost_round=self._boost_rounds(horizon, cv=True), callbacks=[lgb.log_evaluation(0)]
-        )
-        X_val = val_df[self.feature_cols].replace([np.inf, -np.inf], np.nan).fillna(med)
-        return model.predict(X_val)
 
     def _calibrate_confidence(self, horizon, records_df):
         """Calibrate confidence thresholds from pre-built calibration records.
@@ -11391,11 +9896,6 @@ class ItemForecaster:
 
         meta = {
             "model_artifact_version": self.MODEL_ARTIFACT_VERSION,
-            # Not folded into the version bump: with the flag off the feature set
-            # is byte-identical to v5, so bumping would force every checkout into
-            # a needless retrain for a change none of them enabled. Checked
-            # separately instead — see _check_artifact_version.
-            "bymykel_metadata": self.bymykel_metadata_enabled(),
             # Recorded so the predict path can follow the artifact instead of the
             # environment (see _tier_lead_served). Not part of
             # MODEL_ARTIFACT_VERSION for the same reason bymykel_metadata is not:
@@ -11403,26 +9903,11 @@ class ItemForecaster:
             # before they existed, so bumping would force every checkout into a
             # needless retrain for a change none of them enabled.
             "tier_lead": self.tier_lead_enabled(),
-            "cross_sectional_rank": self.cross_sectional_rank_enabled(),
-            # The cohort the transform above was computed over. predict's frame
-            # holds every backfilled item, so without these it cannot rebuild
-            # the population the booster's percentiles are relative to.
             "train_min_median_price": self._train_min_median_price,
-            "train_cohort_items": self._train_cohort_items,
-            "xs_rank_skipped_cols": self._train_xs_rank_skipped,
-            # Load-bearing for the served LEVEL, not just for the feature set: a
-            # booster fitted with the offset emits a residual, so predict has to
-            # know to add `-return_1d` back. See _naive_init_score_served.
-            "naive_init_score": self.naive_init_score_enabled(),
             # Whether NaN features were left for LightGBM's native handling
             # instead of median-imputed. Serving must follow this (matched
             # pair): see _feature_native_nan_served.
             "feature_native_nan": self.feature_native_nan_enabled(),
-            # Whether price-technical features spanning a source break were
-            # NaN'd; serving follows it (see _break_aware_lookbacks_served).
-            "break_aware_lookbacks": self.break_aware_lookbacks_enabled(),
-            "exceedance_scale": self.exceedance_scale_enabled(),
-            "exceedance_meta": self.exceedance_meta_enabled(),
             # The isotonic map raw p -> calibrated p per horizon, fitted on
             # the CV path's out-of-fold (p, y) pairs, plus the Brier/ECE
             # before/after report. The disclosed exceed_p serves THROUGH the
@@ -11442,10 +9927,6 @@ class ItemForecaster:
             # predict reconstructs the per-item scale from these — there is no
             # booster. Matched-pair rule: never difference a q_hat across this.
             "climatology_scale": self.climatology_scale_enabled(),
-            # Regime-reactive multiplier on the climatology scale. Matched-pair
-            # switch only — the multiplier is stateless (reads the engineered
-            # ewm_reactive_fast/slow columns at serve), so nothing else persists.
-            "climatology_reactive": self.climatology_reactive_enabled(),
             "anomaly_calibration": {
                 str(h): {
                     "xs": list(cal["xs"]),
@@ -11460,13 +9941,6 @@ class ItemForecaster:
             # otherwise byte-identical, so bumping would force a needless
             # retrain on every checkout. See climatology_geometry_matches_code.
             "climatology_shrink_k": int(self.CLIMATOLOGY_SHRINK_K),
-            # Provenance, not a serving switch. `predict` already converts a
-            # return to dollars against the smoothed anchor, so an artifact
-            # trained under this flag is the COHERENT pairing and needs nothing
-            # added back. What the field is for is reading a stored metric: a
-            # rank IC from a run with this on is measured against a different
-            # target than one with it off, and the two must never be differenced.
-            "label_smoothed_anchor": self.label_smoothed_anchor_enabled(),
             "sigma_clip": dict(self.sigma_clip),
             "feature_cols": self.feature_cols,
             "horizon_feature_cols": {str(h): cols for h, cols in self.horizon_feature_cols.items()},
@@ -11581,16 +10055,9 @@ class ItemForecaster:
         # Reading a stored False as None would be wrong in the other direction --
         # it would let a stray env var change what an existing model is served.
         self._artifact_tier_lead = meta.get("tier_lead")
-        self._artifact_xs_rank = meta.get("cross_sectional_rank")
         self._artifact_min_median_price = meta.get("train_min_median_price")
-        self._artifact_cohort_items = meta.get("train_cohort_items")
-        self._artifact_xs_rank_skipped = meta.get("xs_rank_skipped_cols")
-        self._artifact_naive_init = meta.get("naive_init_score")
         self._artifact_feature_native_nan = meta.get("feature_native_nan")
-        self._artifact_break_aware_lookbacks = meta.get("break_aware_lookbacks")
         self._artifact_break_dates = frozenset(date.fromisoformat(s) for s in meta.get("break_dates", []))
-        self._artifact_exceedance_scale = meta.get("exceedance_scale")
-        self._artifact_exceedance_meta = meta.get("exceedance_meta")
         # The isotonic calibrators. `.get` default {} for the same reason as
         # `conformal_beta`: absent on every artifact written before this
         # existed, and absence means "serve the raw head output" through
@@ -11630,7 +10097,6 @@ class ItemForecaster:
             )
         self._artifact_climatology_scale = meta.get("climatology_scale")
         self._artifact_climatology_shrink_k = meta.get("climatology_shrink_k")
-        self._artifact_climatology_reactive = meta.get("climatology_reactive")
         # Anomaly isotonic calibrators — same pattern as exceedance.
         self.anomaly_calibrators = {}
         for h_str, cfg in meta.get("anomaly_calibration", {}).items():

@@ -2,20 +2,15 @@
 trained and SERVED as a disclosed per-item output, independent of whether the band
 uses it as a width scale.
 
-Before this, the head was fit only under EXCEEDANCE_SCALE and its probability was
-consumed as a band denominator and thrown away — so with the (winning) climatology
-scale live, no `exceed_p` was produced at all. Phase A decouples the head's
-computation from the band-scale flag and emits `exceed_p` on the predict record.
+The head is trained and its probability emitted as `exceed_p` on the predict record.
 The probability is a MAGNITUDE signal, never a directional call (invariant 4).
 
 These guard: the flag, the flag-independent serving accessor, the training gate,
-that band_scale reuses the one accessor, and that predict emits the field. Scope:
+and that predict emits the field. Scope:
 docs/plans/2026-08-16-exceedance-band-scale-phase2-plan.md.
 """
 
 from __future__ import annotations
-
-import inspect
 
 import numpy as np
 import pandas as pd
@@ -55,12 +50,10 @@ def test_head_flag_reads_the_environment(monkeypatch):
 def test_exceedance_probability_is_clipped_and_flag_independent(tmp_path, monkeypatch):
     """The served probability comes from the loaded head regardless of BOTH scale
     flags: it is a disclosed output, not the band denominator. Clipped to (1e-3, 1]."""
-    monkeypatch.setenv("EXCEEDANCE_SCALE", "0")
     monkeypatch.setenv("EXCEEDANCE_HEAD", "0")
     f = _forecaster(tmp_path)
     f.exceedance_models = {7: _exc_head(f)}
     f.feature_medians = pd.Series({"f": 0.0, "g": 0.0})
-    f._artifact_exceedance_scale = False  # band is NOT on the exceedance scale
 
     rng = np.random.default_rng(1)
     rows = pd.DataFrame({"f": rng.normal(size=40), "g": rng.normal(size=40)})
@@ -93,11 +86,6 @@ def test_exceedance_probability_fills_missing_features_with_medians(tmp_path):
 
 
 # --- band_scale reuses the one accessor -----------------------------------
-
-
-def test_band_scale_reuses_exceedance_probability(tmp_path):
-    src = inspect.getsource(ItemForecaster.band_scale)
-    assert "exceedance_probability(" in src
 
 
 # --- training gate --------------------------------------------------------

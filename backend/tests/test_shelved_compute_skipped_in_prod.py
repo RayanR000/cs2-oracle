@@ -13,7 +13,7 @@ so computing them is pure waste (see docs finding #1/#2).
 These tests pin the contract: skip the compute where it is provably unused,
 recompute it byte-identically everywhere it is still consumed (the A/B
 harnesses and the predict path, which call ``engineer_features`` with
-``skip_unused_groups=False``; the ``VOLUME_FEATURES=1`` reinstate path; and any
+``skip_unused_groups=False``; and any
 allowlist that admits a consuming group).
 """
 
@@ -90,15 +90,6 @@ def test_ab_and_predict_path_still_computes_them(forecaster):
     )
     assert set(df.columns) >= PRIMITIVE_COLS, (
         f"shelved primitives missing on the full-frame path: {sorted(PRIMITIVE_COLS - set(df.columns))}"
-    )
-
-
-def test_volume_features_flag_reinstates_the_compute(forecaster, monkeypatch):
-    """VOLUME_FEATURES=1 is the documented reinstate path — must recompute."""
-    monkeypatch.setenv("VOLUME_FEATURES", "1")
-    df = forecaster.engineer_features(_series(), _EVENTS, skip_unused_groups=True)
-    assert set(df.columns) >= VOLUME_COLS, (
-        f"VOLUME_FEATURES=1 did not reinstate the volume compute: {sorted(VOLUME_COLS - set(df.columns))}"
     )
 
 
