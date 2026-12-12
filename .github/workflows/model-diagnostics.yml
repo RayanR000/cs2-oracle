@@ -86,26 +86,6 @@ on:
         required: false
         default: false
         type: boolean
-      # The band's width, and the only arm here that touches neither the
-      # features, nor the label, nor the prediction. It moves which realised
-      # return `q_hat`'s residual is measured against: the training label
-      # (raw anchor quote) or the smoothed anchor `predict` quotes from and the
-      # backtest scores in.
-      #
-      # Read `q_hat` off the "Conformal calibration" line, arm against control
-      # on the SAME commit. A q_hat differenced across commits or across fold
-      # counts is not a read -- that is exactly what made run 31563209228
-      # unusable, where the arm's 103.70/148.80/205.80/316.96 sat against an
-      # artifact trained three days earlier on 9 folds rather than 8.
-      #
-      # Every other number this job prints is arm-invariant by construction:
-      # the boosters, the folds and the labels are identical, so a rank IC or
-      # DA delta between these two arms is noise in the run, not an effect.
-      conformal_served_basis:
-        description: 'Arm: calibrate q_hat on the SERVED denominator (read q_hat only)'
-        required: false
-        default: false
-        type: boolean
       # The band divides by `sigma ** beta` instead of `sigma`. Read the
       # `Sigma-tilt audit` line and, in the replay, BAND COVERAGE by sigma
       # stratum -- but the FIRST thing to check is the median half-width ratio
@@ -447,10 +427,6 @@ jobs:
           # feature_native_nan (matched pair); read the
           # effect on dollar error + BAND COVERAGE in the replay step.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          # Calibration-only: it moves the residual q_hat is fitted on and
-          # nothing the boosters see. Read q_hat off the "Conformal calibration"
-          # line; every other number here is arm-invariant.
-          CONFORMAL_SERVED_BASIS: ${{ inputs.conformal_served_basis && '1' || '0' }}
           # Calibration AND serving: it changes the denominator q_hat is fitted
           # on and the one `band` multiplies, together. That pairing is the whole
           # correctness condition, so this env var must be identical in every
@@ -519,11 +495,6 @@ jobs:
           # Serving follows meta.json's feature_native_nan; set here for symmetry
           # so a fresh dispatch that has not loaded an artifact serves the arm.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          # Provenance too, and for a stronger reason: calibration already
-          # happened in the step above. The replay serves the q_hat this run
-          # produced, so its BAND COVERAGE table is where the arm's effect shows
-          # up -- but the flag itself does nothing here.
-          CONFORMAL_SERVED_BASIS: ${{ inputs.conformal_served_basis && '1' || '0' }}
           # NOT provenance, and not optional either: the replay builds the band,
           # so it must serve the exponent the artifact was calibrated at. It reads
           # `conformal_beta` from meta.json, so this only matters for a path that
@@ -589,7 +560,6 @@ jobs:
           CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
           SUPPLY_CHURN_FEATURES: ${{ inputs.supply_churn && '1' || '0' }}
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
-          CONFORMAL_SERVED_BASIS: ${{ inputs.conformal_served_basis && '1' || '0' }}
           SIGMA_EXPONENT: ${{ inputs.sigma_exponent && '1' || '0' }}
           # Same three steps as SIGMA_EXPONENT and for the same reason:
           # this changes the denominator q_hat is fitted on AND the one
@@ -618,9 +588,6 @@ jobs:
           fi
           if [ "$SUPPLY_CHURN_FEATURES" = "1" ]; then
             arms="${arms:+$arms+}supply_churn"
-          fi
-          if [ "$CONFORMAL_SERVED_BASIS" = "1" ]; then
-            arms="${arms:+$arms+}served_basis"
           fi
           if [ "$SIGMA_EXPONENT" = "1" ]; then
             arms="${arms:+$arms+}sigma_exponent"
@@ -656,7 +623,6 @@ jobs:
             echo
             echo "\`TIER_LEAD_FEATURE=$TIER_LEAD_FEATURE\` "
             echo "\`CROSS_SECTIONAL_RANK=$CROSS_SECTIONAL_RANK\` "
-            echo "\`CONFORMAL_SERVED_BASIS=$CONFORMAL_SERVED_BASIS\` "
             echo "\`SERVE_OUTLIER_GATED_ANCHOR=$SERVE_OUTLIER_GATED_ANCHOR\` "
             echo "\`FORCE_HP_SEARCH=$FORCE_HP_SEARCH\` "
             echo "\`CV_MAX_TRAIN_ROWS=$CV_MAX_TRAIN_ROWS\`"

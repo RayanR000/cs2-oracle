@@ -204,33 +204,11 @@ class TestConformalRecords:
         )
         assert "row_index" not in records[0]
 
-    def test_the_arm_is_off_by_default(self, tmp_path, monkeypatch):
-        """Shipped default. The coherence argument is not the measurement, and
-        the one read available (run 31563209228) moved q_hat the wrong way."""
-        monkeypatch.delenv("CONFORMAL_SERVED_BASIS", raising=False)
+    def test_calibration_uses_the_raw_anchor_basis(self, tmp_path):
+        """Shipped behaviour. The served-basis alternative was measured and
+        moved q_hat the wrong way (2026-08-12)."""
         fc = _forecaster(tmp_path)
         frame = pd.DataFrame({calibration_target_col(3): [1.0, 2.0]})
         out = fc._calibration_returns(frame, 3, np.array([9.0, 9.0]))
         assert np.allclose(out, [9.0, 9.0])
         assert fc.conformal_basis[3] == "raw_anchor"
-
-    def test_the_arm_reads_the_served_column_when_on(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("CONFORMAL_SERVED_BASIS", "1")
-        fc = _forecaster(tmp_path)
-        frame = pd.DataFrame({calibration_target_col(7): [1.0, 2.0]})
-        out = fc._calibration_returns(frame, 7, np.array([9.0, 9.0]))
-        assert np.allclose(out, [1.0, 2.0])
-        assert fc.conformal_basis[7] == "served"
-
-    def test_the_arm_warns_when_it_cannot_take_effect(self, tmp_path, monkeypatch, caplog):
-        """On, but the frame predates the column — the arm silently is not the
-        arm, which is the one state a paired read must not mistake for a
-        result."""
-        monkeypatch.setenv("CONFORMAL_SERVED_BASIS", "1")
-        fc = _forecaster(tmp_path)
-        frame = pd.DataFrame({"price": [10.0, 11.0]})
-        with caplog.at_level("WARNING"):
-            out = fc._calibration_returns(frame, 3, np.array([1.0, 2.0]))
-        assert np.allclose(out, [1.0, 2.0])
-        assert fc.conformal_basis[3] == "raw_anchor"
-        assert "NOT in effect" in caplog.text

@@ -1650,48 +1650,6 @@ class ItemForecaster:
         return int(self._artifact_climatology_shrink_k) == int(self.CLIMATOLOGY_SHRINK_K)
 
     @staticmethod
-    def conformal_served_basis_enabled() -> bool:
-        """Whether `q_hat` is calibrated on the denominator serving quotes from.
-
-        Off (default): the residual is measured against the training label,
-        whose denominator is the raw anchor quote `p[d]`. That is incoherent
-        with serving -- `predict` quotes from the smoothed anchor `S[d]` and
-        `resolve_anchors` scores against it -- and the served band over-covers
-        at 87.2 / 91.8 / 90.6 / 89.0% against an 80% target.
-
-        On: the residual is measured against `calibration_target_col(h)`, which
-        divides by `S[d]`. The training label is untouched either way, so unlike
-        `LABEL_SMOOTHED_ANCHOR` this cannot hand the model a factor -- `q_hat`
-        is post-hoc and changes only a band width.
-
-        **Off by default because it is REFUTED as a remedy.** Paired on one
-        commit -- arm `31564924194` against control `31564943172`, same fold
-        counts, identical n per horizon -- it moves q_hat the WRONG way at all
-        four horizons: 94.72 -> 103.70, 141.77 -> 148.80, 204.34 -> 205.80,
-        312.05 -> 316.96 (+9.5 / +5.0 / +0.7 / +1.6%). The over-coverage needs
-        q_hat 25-39% SMALLER.
-
-        **The sign is itself the finding.** With r_hat ~ 0 the raw-basis
-        residual would be the more dispersed of the two (`R/k - 1` against
-        `R - 1`, with k = p[d]/S[d] scattered about 1), so this arm should have
-        shrunk q_hat. It widened it. The only way the raw-basis residual comes
-        out smaller is if r_hat already contains the k term and cancels part of
-        it -- the booster is trained on the raw-basis label and `return_1d` is
-        built from the same raw quote, so it can read the anchor deviation and
-        evidently does. Against a smoothed-basis outcome that component becomes
-        added error instead of cancelled error.
-
-        So: the calibration basis is NOT the cause of the over-coverage, fixing
-        the incoherence makes the symptom worse, and the coherent fix has to
-        move the prediction and the residual together. Kept as an instrument
-        because the incoherence is real and the flag is how it is measured.
-
-        Set CONFORMAL_SERVED_BASIS=1. See
-        `docs/changelog/2026-08-12-conformal-basis-follows-serving.md`.
-        """
-        return os.environ.get("CONFORMAL_SERVED_BASIS") == "1"
-
-    @staticmethod
     def _rolling_anchor_prices(df: "pd.DataFrame") -> "pd.Series":
         """`_smoothed_anchor_prices`, evaluated at every row's own date.
 
@@ -8220,32 +8178,16 @@ class ItemForecaster:
         )
 
     def _calibration_returns(self, frame, horizon: int, fallback):
-        """The served-basis realised return for *frame*, for calibration only.
+        """The realised return q_hat is calibrated against: the training label.
 
-        Falls back to the training label when the column is absent, which is
-        what a frame built by a caller that predates `calibration_target_col`
-        looks like. That is a real degradation -- q_hat goes back to being
-        fitted in the raw-anchor basis and the band over-covers -- so it WARNS
-        rather than substituting quietly.
+        *frame* and the calibration column are no longer read; the signature is
+        kept for its callers.
         """
-        col = calibration_target_col(horizon)
-        if not self.conformal_served_basis_enabled():
-            # The shipped default. Named rather than silent: this IS the
-            # incoherence, and a reader of `conformal_basis` has to be able to
-            # tell "the arm is off" from "the frame had no column".
-            self.conformal_basis[horizon] = "raw_anchor"
-            return np.asarray(fallback, dtype=float)
-        if frame is not None and col in getattr(frame, "columns", ()):
-            self.conformal_basis[horizon] = "served"
-            return frame[col].to_numpy(dtype=float)
+        # The shipped default: the residual is measured against the training
+        # label (raw anchor quote). Named rather than silent, so a reader of
+        # `conformal_basis` can tell what basis q_hat was fitted on. The
+        # served-basis alternative was refuted 2026-08-12.
         self.conformal_basis[horizon] = "raw_anchor"
-        logger.warning(
-            f"  CONFORMAL_SERVED_BASIS=1 but the {horizon}d conformal set has "
-            f"no {col!r}: q_hat falls back to the TRAINING label, whose "
-            f"denominator is the raw anchor quote and not the smoothed anchor "
-            f"predict() quotes from. The arm is NOT in effect for this horizon. "
-            f"Rebuild the frame through prepare_targets()."
-        )
         return np.asarray(fallback, dtype=float)
 
     def _conformal_records(
