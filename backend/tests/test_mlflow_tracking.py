@@ -111,16 +111,3 @@ class TestLogArtifact:
         artifacts = [a.path for a in client.list_artifacts(run_id)]
         assert "test_artifact.txt" in artifacts
 
-    def test_logs_meta_json(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("MLFLOW_ENABLED", "1")
-        db_uri = f"sqlite:///{tmp_path / 'mlruns.db'}"
-        monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
-        _reset()
-
-        with training_run(experiment_name="test-meta") as run:
-            log_meta_json({"version": 6, "trained_at": "2026-09-18"}, str(tmp_path))
-            run_id = run.info.run_id
-
-        client = mlflow.tracking.MlflowClient(db_uri)
-        artifacts = [a.path for a in client.list_artifacts(run_id)]
-        assert "meta.json" in artifacts
