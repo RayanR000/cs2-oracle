@@ -23,7 +23,6 @@ import math
 import os
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 import duckdb
@@ -460,19 +459,3 @@ def _atomic_write(path: Path, df: pd.DataFrame):
 # ---------------------------------------------------------------------------
 # DuckDB connection context — for ad-hoc queries in API routes
 # ---------------------------------------------------------------------------
-
-
-def delete_table(table: str, key_filters: dict[str, Any]):
-    """Delete rows matching *key_filters* and rewrite the file."""
-    path = _table_path(table)
-    if not path.exists():
-        return
-    df = read_table(table)
-    if df.empty:
-        return
-    mask = pd.Series(True, index=df.index)
-    for col, val in key_filters.items():
-        if col in df.columns:
-            mask &= df[col] == val
-    df = df[~mask]
-    _atomic_write(path, df)

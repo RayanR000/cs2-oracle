@@ -85,16 +85,6 @@ class PriceHistory(Base):
     __table_args__ = (Index("idx_price_history_source", "source"),)
 
 
-def backfilled_item_clause():
-    """SQLAlchemy filter expression: item has backfilled history.
-
-    Listing endpoints filter on this so the site only surfaces items with
-    enough data for charts and analysis; snapshot-tier items stay reachable
-    by direct link but are not listed.
-    """
-    return Item.is_backfilled == 1
-
-
 class Event(Base):
     """Event model - market-moving events"""
 

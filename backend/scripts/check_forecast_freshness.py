@@ -30,14 +30,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 
-def newest_forecast_date(dates):
-    """Maximum non-null date, or None."""
-    present = [d for d in dates if d is not None]
-    if not present:
-        return None
-    return max(present)
-
-
 def freshness_verdict(store_newest, expected):
     """Decide whether the ops partitions carry a forecast for *expected* or later."""
     if store_newest is None:

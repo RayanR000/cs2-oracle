@@ -3,7 +3,6 @@
 Gated by MLFLOW_ENABLED=1. When off, every function is a no-op.
 """
 
-import json
 import logging
 import os
 from contextlib import contextmanager
@@ -62,5 +61,3 @@ def log_artifact_file(path: str):
     import mlflow
 
     mlflow.log_artifact(path)
-
-

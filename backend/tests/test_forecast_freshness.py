@@ -17,24 +17,10 @@ from __future__ import annotations
 
 from datetime import date
 
-from scripts.check_forecast_freshness import freshness_verdict, newest_forecast_date
+from scripts.check_forecast_freshness import freshness_verdict
 
 TODAY = date(2026, 8, 3)
 YESTERDAY = date(2026, 8, 2)
-
-
-class TestNewestForecastDate:
-    def test_picks_the_maximum(self):
-        assert newest_forecast_date([YESTERDAY, TODAY]) == TODAY
-
-    def test_ignores_none_entries(self):
-        assert newest_forecast_date([None, YESTERDAY]) == YESTERDAY
-
-    def test_empty_is_none(self):
-        assert newest_forecast_date([]) is None
-
-    def test_all_none_is_none(self):
-        assert newest_forecast_date([None, None]) is None
 
 
 class TestFreshnessVerdict:

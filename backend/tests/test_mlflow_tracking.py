@@ -5,7 +5,6 @@ from models.mlflow_utils import (
     _reset,
     log_artifact_file,
     log_horizon_metrics,
-    log_meta_json,
     mlflow_enabled,
     training_run,
 )
@@ -110,4 +109,3 @@ class TestLogArtifact:
         client = mlflow.tracking.MlflowClient(db_uri)
         artifacts = [a.path for a in client.list_artifacts(run_id)]
         assert "test_artifact.txt" in artifacts
-

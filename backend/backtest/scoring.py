@@ -717,8 +717,3 @@ def floor_records(records: list[dict], floor: float) -> list[dict]:
     """
     min_tier = price_tier(floor)
     return [r for r in records if r["price_tier"] >= min_tier]
-
-
-def headline_records(records: list[dict]) -> list[dict]:
-    """The >=$1 subset used for the headline log line."""
-    return floor_records(records, FLOOR_SWEEP[HEADLINE_TIER])
