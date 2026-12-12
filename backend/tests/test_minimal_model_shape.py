@@ -844,7 +844,6 @@ def test_diagnostics_arms_default_to_the_control():
     for name in (
         "tier_lead",
         "cross_sectional_rank",
-        "naive_init_score",
         "label_smoothed_anchor",
         "serve_outlier_gated_anchor",
         "force_hp_search",
@@ -863,7 +862,6 @@ def test_diagnostics_arms_default_to_the_control():
     for key, inp in (
         ("TIER_LEAD_FEATURE", "tier_lead"),
         ("CROSS_SECTIONAL_RANK", "cross_sectional_rank"),
-        ("NAIVE_INIT_SCORE", "naive_init_score"),
         ("LABEL_SMOOTHED_ANCHOR", "label_smoothed_anchor"),
         # Serving-only, so it reaches nothing this step trains --
         # but predict_smoke runs predict() from here, and an arm

@@ -65,11 +65,6 @@ on:
         required: false
         default: false
         type: boolean
-      naive_init_score:
-        description: 'Arm: boost the q50 from -return_1d (N1)'
-        required: false
-        default: false
-        type: boolean
       feature_native_nan:
         description: 'Arm: leave NaN features for LightGBM native handling (no median impute; deep-review §10.4). Read dollar error + BAND COVERAGE'
         required: false
@@ -488,14 +483,9 @@ jobs:
           # buff_listing_count sidecar). A band-WIDTH arm: read interval coverage
           # and width, not DA. Populated only over the sidecar's 2021-2024 span.
           SUPPLY_CHURN_FEATURES: ${{ inputs.supply_churn && '1' || '0' }}
-          # N1. Unlike the two above this changes what the boosters PREDICT (a
-          # residual to -return_1d, not a level), so the run logs a warning when
-          # it is on with reused HP. Read `rank_ic_edge` per horizon; the bar is
-          # >= 0, and it is currently negative at all four.
-          NAIVE_INIT_SCORE: ${{ inputs.naive_init_score && '1' || '0' }}
           # Changes what the boosters SEE (NaN vs median-imputed), so it must be
           # set on the training step. Serving follows meta.json's
-          # feature_native_nan (matched pair, like naive_init_score); read the
+          # feature_native_nan (matched pair); read the
           # effect on dollar error + BAND COVERAGE in the replay step.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
           # C2. Adds a within-date ranker in the CV path; touches no served
@@ -580,7 +570,6 @@ jobs:
           DEBUG: false
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
           CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
-          NAIVE_INIT_SCORE: ${{ inputs.naive_init_score && '1' || '0' }}
           # Serving follows meta.json's feature_native_nan; set here for symmetry
           # so a fresh dispatch that has not loaded an artifact serves the arm.
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
@@ -662,7 +651,6 @@ jobs:
           TIER_LEAD_FEATURE: ${{ inputs.tier_lead && '1' || '0' }}
           CROSS_SECTIONAL_RANK: ${{ inputs.cross_sectional_rank && '1' || '0' }}
           SUPPLY_CHURN_FEATURES: ${{ inputs.supply_churn && '1' || '0' }}
-          NAIVE_INIT_SCORE: ${{ inputs.naive_init_score && '1' || '0' }}
           FEATURE_NATIVE_NAN: ${{ inputs.feature_native_nan && '1' || '0' }}
           LAMBDARANK: ${{ inputs.lambdarank && '1' || '0' }}
           LABEL_SMOOTHED_ANCHOR: ${{ inputs.label_smoothed_anchor && '1' || '0' }}
@@ -700,9 +688,6 @@ jobs:
           fi
           if [ "$SUPPLY_CHURN_FEATURES" = "1" ]; then
             arms="${arms:+$arms+}supply_churn"
-          fi
-          if [ "$NAIVE_INIT_SCORE" = "1" ]; then
-            arms="${arms:+$arms+}naive_init"
           fi
           if [ "$LAMBDARANK" = "1" ]; then
             arms="${arms:+$arms+}lambdarank"
@@ -750,7 +735,6 @@ jobs:
             echo
             echo "\`TIER_LEAD_FEATURE=$TIER_LEAD_FEATURE\` "
             echo "\`CROSS_SECTIONAL_RANK=$CROSS_SECTIONAL_RANK\` "
-            echo "\`NAIVE_INIT_SCORE=$NAIVE_INIT_SCORE\` "
             echo "\`LAMBDARANK=$LAMBDARANK\` "
             echo "\`LABEL_SMOOTHED_ANCHOR=$LABEL_SMOOTHED_ANCHOR\` "
             echo "\`CONFORMAL_SERVED_BASIS=$CONFORMAL_SERVED_BASIS\` "

@@ -8,7 +8,7 @@ short-history item is served a coherent multi-month uptrend it never had — a
 bullish prior on the q50 centre for exactly the growing backfilled universe.
 This is deep-model-review §10.4.
 
-Like naive_init_score, TRAIN and SERVE are a matched pair: a booster trained on
+TRAIN and SERVE are a matched pair: a booster trained on
 imputed frames never learned a NaN default-direction, so serving must follow the
 artifact, not the environment. These guard the flag, the impute helper (off =
 byte-identical fillna, on = pass-through), and the artifact-over-environment

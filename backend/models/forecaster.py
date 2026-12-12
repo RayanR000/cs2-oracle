@@ -533,9 +533,6 @@ class ItemForecaster:
     # way tier_lead is: the allowlist alone cannot admit it.
     SUPPLY_CHURN_GROUP = "supply_churn"
     TIER_LEAD_FEATURES = ("tier_lead_return_1d",)
-    # The naive predictor N1 boosts from, negated: the one runnable baseline the
-    # model measurably loses to on rank IC. See naive_init_score_enabled().
-    NAIVE_OFFSET_COL = "return_1d"
     # Columns the within-date rank transform must not touch, because something
     # other than a booster reads their VALUES.
     #
@@ -1064,7 +1061,6 @@ class ItemForecaster:
         # meta.json" is distinguishable from "trained with it off".
         self._artifact_tier_lead: bool | None = None
         self._artifact_xs_rank: bool | None = None
-        self._artifact_naive_init: bool | None = None
         # Whether the artifact was TRAINED leaving NaN features unfilled for
         # LightGBM's native handling, instead of median-imputing them. Serving
         # must follow the artifact: a model trained on imputed frames learned no
@@ -3104,37 +3100,6 @@ class ItemForecaster:
         """
         return os.environ.get("CROSS_SECTIONAL_RANK") == "1"
 
-    @staticmethod
-    def naive_init_score_enabled() -> bool:
-        """Whether the quantile models are boosted from `-return_1d`.
-
-        Off by default. With it on, `-return_1d` is passed as `init_score` on
-        every quantile `lgb.Dataset` and added back to the model's output at
-        predict time, so the booster fits the RESIDUAL to the naive predictor
-        instead of competing with it.
-
-        The measured gap is rank IC, not DA: ranking by minus yesterday's return
-        beats the model at all four horizons (-0.0159 / -0.0371 / -0.0433 /
-        -0.0091, `docs/changelog/2026-08-10-post-revote-retrain.md`), it uses no
-        hindsight, and it survived the 2026-08-09 re-vote. That makes it the one
-        legitimate baseline gap in this repo -- unlike `constant_call_accuracy`,
-        which is hindsight-selected per fold
-        (`docs/changelog/2026-08-10-constant-call-is-hindsight-picked.md`).
-
-        Read `rank_ic_edge` per horizon; the bar is `>= 0`.
-
-        Two cautions. `tuned_params` were selected against the un-offset target,
-        so the first read should reuse cached HP and any positive should be
-        confirmed with `FORCE_HP_SEARCH=1` before its size is believed. And the
-        floor is empirical, not algebraic: a boosted model can still fit its way
-        below the offset it started from, so a negative read is a real outcome
-        rather than a bug.
-
-        Set NAIVE_INIT_SCORE=1. Tracked as N1 in
-        `docs/research/2026-08-10-next-steps.md`.
-        """
-        return os.environ.get("NAIVE_INIT_SCORE") == "1"
-
     def _tier_lead_served(self) -> bool:
         """Whether the loaded artifact was trained with the tier-lead feature.
 
@@ -3165,19 +3130,6 @@ class ItemForecaster:
             return self._artifact_xs_rank
         return self.cross_sectional_rank_enabled()
 
-    def _naive_init_score_served(self) -> bool:
-        """Whether the loaded artifact was fitted on top of `-return_1d`.
-
-        Same artifact-over-environment rule as _tier_lead_served, and the
-        divergence it prevents is the worst of the three: a booster fitted with
-        the offset emits a RESIDUAL, so serving it without adding the offset back
-        publishes a residual as a price forecast, silently and with no shape
-        change to give it away.
-        """
-        if self._artifact_naive_init is not None:
-            return self._artifact_naive_init
-        return self.naive_init_score_enabled()
-
     @staticmethod
     def feature_native_nan_enabled() -> bool:
         """Whether NaN features are left for LightGBM's native handling.
@@ -3192,14 +3144,14 @@ class ItemForecaster:
         history is served a coherent multi-month uptrend it never had. This is
         deep-model-review §10.4. Read the before/after on short-history items via
         scripts/replay_serving.py; TRAIN and SERVE must move together (a matched
-        pair like naive_init_score), which is why serving follows the artifact.
+        pair), which is why serving follows the artifact.
         """
         return os.environ.get("FEATURE_NATIVE_NAN") == "1"
 
     def _feature_native_nan_served(self) -> bool:
         """Whether the LOADED artifact was fitted with NaN passed through.
 
-        Same artifact-over-environment rule as _naive_init_score_served: the
+        Same artifact-over-environment rule as _tier_lead_served: the
         booster's learned NaN default-direction only exists if it was trained
         that way, so serving must follow the artifact, not the environment.
         """
@@ -3247,53 +3199,6 @@ class ItemForecaster:
         if native:
             return X
         return X.fillna(medians)
-
-    @classmethod
-    def _minus_return_1d(cls, frame) -> np.ndarray:
-        """`-return_1d` for each row of `frame`, in PERCENT, positionally.
-
-        Percent because `return_{lag}d` and `target_return_{h}d` are both
-        `(a - b) / b * 100` -- the offset needs no rescaling to sit in the
-        target's units, and an offset in fractions would be 100x too small and
-        would read as a null result rather than as a units bug.
-
-        Non-finite values become a zero offset ("no baseline view for this row"),
-        never NaN: a NaN init_score propagates into every prediction LightGBM
-        makes from that row.
-
-        Raises when the column is absent rather than returning None. N1 exists to
-        put a floor under the model, and a silently absent offset removes the
-        floor while leaving the metric that reads it looking normal.
-        """
-        col = cls.NAIVE_OFFSET_COL
-        if col not in getattr(frame, "columns", ()):
-            raise RuntimeError(
-                f"NAIVE_INIT_SCORE is on but the frame has no `{col}` column, "
-                f"so the naive offset cannot be built. Every allowlisted feature "
-                f"set contains it; a frame without it is wrong, and training or "
-                f"serving without the offset would quietly void the arm."
-            )
-        v = pd.to_numeric(frame[col], errors="coerce").to_numpy(dtype=float)
-        return -np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
-
-    def _naive_offset(self, frame) -> np.ndarray | None:
-        """The training-side offset: reads the environment, per N1's gate.
-
-        None when the instrument is off, which is what every call site checks
-        before touching `init_score`. Training reads the environment rather than
-        the restored artifact's flag for the reason _tier_lead_served documents:
-        a warm retrain restores the previous meta, and inheriting its flag would
-        make the arm untestable.
-        """
-        if not self.naive_init_score_enabled():
-            return None
-        return self._minus_return_1d(frame)
-
-    def _naive_offset_served(self, frame) -> np.ndarray | None:
-        """The predict-side offset: follows the artifact, per _naive_init_score_served."""
-        if not self._naive_init_score_served():
-            return None
-        return self._minus_return_1d(frame)
 
     def _fetch_bymykel_metadata(self) -> pd.DataFrame:
         """Load the ByMykel item-metadata bundle, or an empty frame if absent.
@@ -4300,7 +4205,6 @@ class ItemForecaster:
         n_shuffles: int = 20,
         min_drop_pp: float = 0.5,
         significance_level: float = 0.05,
-        offset=None,
     ) -> dict[str, dict]:
         """Validate feature groups via permutation importance with
         statistical significance gating.
@@ -4318,14 +4222,6 @@ class ItemForecaster:
              enough to matter for forecasting.
 
         Uses the p50 (median) quantile model for the given horizon.
-
-        `offset` is N1's `-return_1d` when the model was fitted on top of it. It
-        is added to both the base and the shuffled predictions, because the
-        metric here is a SIGN and the sign of a residual is not the sign of a
-        forecast: without it every group would be scored against a model whose
-        output has the wrong zero. It is deliberately NOT permuted with the
-        `price_technicals` group that owns `return_1d` — the offset is part of the
-        predictor, not one of the features whose contribution is being measured.
 
         Returns:
             {group_name: {"drop_pp": float, "base_acc": float,
@@ -4353,8 +4249,7 @@ class ItemForecaster:
             if idxs:
                 group_indices[g] = idxs
 
-        _off = 0.0 if offset is None else np.asarray(offset, dtype=float)
-        p50_idx = np.squeeze(model.predict(X_val)) + _off
+        p50_idx = np.squeeze(model.predict(X_val))
         base_acc = np.mean((p50_idx > 0) == (y_val > 0)) * 100
 
         results = {}
@@ -4370,7 +4265,7 @@ class ItemForecaster:
                 for _ in range(n_shuffles):
                     for i in idxs:
                         RNG.shuffle(X_val[:, i])
-                    p50_shuf = np.squeeze(model.predict(X_val)) + _off
+                    p50_shuf = np.squeeze(model.predict(X_val))
                     acc = np.mean((p50_shuf > 0) == (y_val > 0)) * 100
                     shuffled_accs.append(acc)
                     # Restore originals
@@ -4692,8 +4587,6 @@ class ItemForecaster:
         boosting_type: str = "gbdt",
         n_trials: int = 15,
         horizon: int | None = None,
-        train_offset=None,
-        val_offset=None,
     ) -> dict[str, Any]:
         """Bayesian hyperparameter search via Optuna.
 
@@ -4727,11 +4620,8 @@ class ItemForecaster:
         # params (num_leaves, learning_rate, ...) vary between trials; the data
         # and its binning (max_bin) are constant, so there's no need to re-bin.
         ds_params = {"max_bin": self.MAX_BIN, "feature_pre_filter": False}
-        # N1's offset, when the caller passed it: the search has to score the
-        # same quantity the production fit will produce, which is
-        # `model.predict(X) + offset`.
-        dtrain = lgb.Dataset(X_train, y_train, params=ds_params, init_score=train_offset)
-        _dval = lgb.Dataset(X_val, y_val, reference=dtrain, params=ds_params, init_score=val_offset)
+        dtrain = lgb.Dataset(X_train, y_train, params=ds_params)
+        _dval = lgb.Dataset(X_val, y_val, reference=dtrain, params=ds_params)
 
         def objective(trial):
             # Horizon-aware search bounds: 3d overrides known-losing regions.
@@ -4782,8 +4672,6 @@ class ItemForecaster:
             # market factor and would select for the base-rate tracking the
             # Pesaran-Timmermann test exists to reject.
             trial_pred = model.predict(X_val)
-            if val_offset is not None:
-                trial_pred = trial_pred + val_offset
             ic = self._within_date_rank_ic(trial_pred, y_val, val_dates)
             return -(ic if ic is not None else 0.0)
 
@@ -6301,13 +6189,6 @@ class ItemForecaster:
                 r_dval_kw = dict(params=r_ds_params)
                 if r_val_weights is not None:
                     r_dval_kw["weight"] = r_val_weights
-                # The same offset as the global fit. predict() prefers regime
-                # models over the global one, so a regime booster trained
-                # without it would be the thing actually served.
-                r_train_offset = self._naive_offset(r_train)
-                if r_train_offset is not None:
-                    r_dtrain_kw["init_score"] = r_train_offset
-                    r_dval_kw["init_score"] = self._naive_offset(r_val)
                 r_dtrain = lgb.Dataset(r_X_train, r_y_train, **r_dtrain_kw)
                 r_dval = lgb.Dataset(r_X_val, r_y_val, reference=r_dtrain, **r_dval_kw)
                 # Construct eagerly for the same reason as the global
@@ -6917,16 +6798,6 @@ class ItemForecaster:
             dval_kw = dict(params=ds_params)
             if val_weights is not None:
                 dval_kw["weight"] = val_weights
-            # N1: boost from `-return_1d` when the instrument is on, so the
-            # boosters fit the residual to the naive predictor. Set on `dval`
-            # too, or the early-stopping/Optuna metric scores the residual
-            # against the un-offset target. Every consumer of these models'
-            # output has to add the offset back -- see _naive_offset_served.
-            train_offset = self._naive_offset(train_set)
-            val_offset = self._naive_offset(val_set)
-            if train_offset is not None:
-                dtrain_kw["init_score"] = train_offset
-                dval_kw["init_score"] = val_offset
             dtrain = lgb.Dataset(X_train, y_train, **dtrain_kw)
             dval = lgb.Dataset(X_val, y_val, reference=dtrain, **dval_kw)
             # Construct eagerly (single-threaded) so the ensemble
@@ -6947,14 +6818,6 @@ class ItemForecaster:
                 # calibration records come from, and they have to be unseen.
                 logger.info(f"  Reusing cached HP for {horizon}d (Optuna skipped)...")
                 _warm_retrain = True
-                if train_offset is not None:
-                    logger.warning(
-                        f"  ⚠ {horizon}d is boosting from -return_1d "
-                        f"(NAIVE_INIT_SCORE=1) on hyperparameters selected "
-                        f"against the UN-offset target. Read the sign of "
-                        f"rank_ic_edge from this run, but confirm the size with "
-                        f"FORCE_HP_SEARCH=1 before believing it."
-                    )
                 for q in self.QUANTILES:
                     bp = dict(cached_hp[q])
                     bp["max_bin"] = self.MAX_BIN
@@ -7018,10 +6881,6 @@ class ItemForecaster:
                             boosting_type=boosting_type,
                             n_trials=hz_trials,
                             horizon=horizon,
-                            # Or the search would select hyperparameters for a
-                            # target the fit below does not have.
-                            train_offset=train_offset,
-                            val_offset=val_offset,
                         )
 
                 for q in self.QUANTILES:
@@ -7173,7 +7032,6 @@ class ItemForecaster:
                         n_shuffles=20,
                         min_drop_pp=0.5,
                         significance_level=0.05,
-                        offset=val_offset,
                     )
                     self.cv_results[horizon]["feature_validation"] = fv
                     failed = [g for g, r in fv.items() if not r["passed"]]
@@ -8696,12 +8554,6 @@ class ItemForecaster:
                 f"be calibrated from the holdout. Refusing to serve an "
                 f"uncalibrated band."
             )
-        # N1's offset, or q_hat would be fitted on residuals to a mid the
-        # serving path does not use. This fallback path is already the weaker of
-        # the two calibrations; it must not also be on a different footing.
-        holdout_offset = self._naive_offset(val_set)
-        if holdout_offset is not None:
-            p50 = p50 + holdout_offset
         # Same reason, for the same served mid: predict() recentres on this
         # classifier's call, so the residual has to be measured there. The call
         # is IN-SAMPLE here — the classifier was fitted on the full training set,
@@ -9809,16 +9661,6 @@ class ItemForecaster:
         # conversion to price levels happens per item further below.
         p50_ret = preds[0.5]
 
-        # N1: a booster fitted with `init_score = -return_1d` emits the
-        # RESIDUAL to that baseline, so the served level is the residual plus
-        # the baseline. Read off the artifact, not the environment — a warm
-        # daily run that lost the env var would otherwise publish residuals
-        # as forecasts with nothing in the output to give it away.
-        # `latest_rows` is X_batch's source frame, so this is positional.
-        naive_offset = self._naive_offset_served(ctx.latest_rows)
-        if naive_offset is not None:
-            p50_ret = p50_ret + naive_offset
-
         # Median from the single p50 model; band from locally-weighted split
         # conformal (sigma_arr, computed once above). A band symmetric about
         # the median cannot cross, so the isotonic repair this loop used to
@@ -10305,15 +10147,6 @@ class ItemForecaster:
             dval_kw = dict(params=ds_params)
             if val_w is not None:
                 dval_kw["weight"] = val_w
-            # N1's offset. `fold_val_offset` is added back to every prediction
-            # below, so rank_ic, the fold DA, the PT records and the conformal
-            # residuals all describe `model + baseline` -- the same quantity
-            # predict() serves -- rather than the residual on its own.
-            fold_train_offset = self._naive_offset(train_df)
-            fold_val_offset = self._naive_offset(val_df)
-            if fold_train_offset is not None:
-                dtrain_kw["init_score"] = fold_train_offset
-                dval_kw["init_score"] = fold_val_offset
             dtrain = lgb.Dataset(X_train, y_train, **dtrain_kw)
             dval = lgb.Dataset(X_val, y_val, reference=dtrain, **dval_kw)
 
@@ -10346,8 +10179,6 @@ class ItemForecaster:
                     callbacks=fold_callbacks,
                 )
                 fold_pred = model.predict(X_val)
-                if fold_val_offset is not None:
-                    fold_pred = fold_pred + fold_val_offset
                 lgb_preds.append(fold_pred)
 
                 pred = lgb_preds[0]
@@ -10781,8 +10612,7 @@ class ItemForecaster:
         the date's cross-section, relevance = within-date return bucket — and
         returns its raw scores on `val_df` in `val_df` row order, so they align
         with the same `served` / `tied_served` masks the q50 rank IC uses. The
-        ranker does NOT take N1's offset: its output is an ordinal score, not a
-        return, and the naive baseline it is read against is unchanged. HP mirror
+        ranker's output is an ordinal score, not a return. HP mirror
         the q50's tuned tree params, held fixed across arms for comparability; a
         positive result must be re-sized with FORCE_HP_SEARCH=1.
         """
@@ -11171,10 +11001,6 @@ class ItemForecaster:
             "train_min_median_price": self._train_min_median_price,
             "train_cohort_items": self._train_cohort_items,
             "xs_rank_skipped_cols": self._train_xs_rank_skipped,
-            # Load-bearing for the served LEVEL, not just for the feature set: a
-            # booster fitted with the offset emits a residual, so predict has to
-            # know to add `-return_1d` back. See _naive_init_score_served.
-            "naive_init_score": self.naive_init_score_enabled(),
             # Whether NaN features were left for LightGBM's native handling
             # instead of median-imputed. Serving must follow this (matched
             # pair): see _feature_native_nan_served.
@@ -11346,7 +11172,6 @@ class ItemForecaster:
         self._artifact_min_median_price = meta.get("train_min_median_price")
         self._artifact_cohort_items = meta.get("train_cohort_items")
         self._artifact_xs_rank_skipped = meta.get("xs_rank_skipped_cols")
-        self._artifact_naive_init = meta.get("naive_init_score")
         self._artifact_feature_native_nan = meta.get("feature_native_nan")
         self._artifact_break_aware_lookbacks = meta.get("break_aware_lookbacks")
         self._artifact_break_dates = frozenset(date.fromisoformat(s) for s in meta.get("break_dates", []))
