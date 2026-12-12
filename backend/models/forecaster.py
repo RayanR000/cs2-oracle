@@ -705,52 +705,6 @@ class ItemForecaster:
         return os.environ.get("VOLUME_FEATURES") == "1"
 
     @staticmethod
-    def _bid_features_enabled() -> bool:
-        """Whether the recovered bid/ask-spread features reach the trained feature set.
-
-        Default OFF: `buff_bid` is NaN in production until the sidecar (Task 5) is
-        joined, and the feature set is otherwise unchanged. Set BID_FEATURES=1 to
-        enable.
-        """
-        return os.environ.get("BID_FEATURES") == "1"
-
-    @staticmethod
-    def _compute_bid_features(df: pd.DataFrame) -> pd.DataFrame:
-        """Derive bid/ask-spread features from `buff_bid` (Task 5's sidecar join).
-
-        Safe when `buff_bid` is entirely absent: it is created as NaN first, so
-        `bid_present` is 0 for every row and `bid_ask_spread` is NaN, no exception.
-        """
-        if "buff_bid" not in df.columns:
-            df["buff_bid"] = np.nan
-        df["bid_present"] = df["buff_bid"].notna().astype(int)
-        df["bid_ask_spread"] = np.where(df["price"] > 0, (df["price"] - df["buff_bid"]) / df["price"], np.nan)
-        return df
-
-    @staticmethod
-    def _stattrak_feature_enabled() -> bool:
-        """Whether the recovered StatTrak usage-premium feature reaches the trained feature set.
-
-        Default OFF: `st_premium` is NaN in production until the sidecar (Task 5) is
-        joined, and the feature set is otherwise unchanged. Set STATTRAK_FEATURE=1 to
-        enable.
-        """
-        return os.environ.get("STATTRAK_FEATURE") == "1"
-
-    @staticmethod
-    def _compute_stattrak_feature(df: pd.DataFrame) -> pd.DataFrame:
-        """Derive a presence indicator from `st_premium` (Task 5's sidecar join).
-
-        `st_premium` itself is left as-is — NaN is read as missing by the model, no
-        fill applied. Safe when `st_premium` is entirely absent: it is created as NaN
-        first, so `st_premium_present` is 0 for every row, no exception.
-        """
-        if "st_premium" not in df.columns:
-            df["st_premium"] = np.nan
-        df["st_premium_present"] = df["st_premium"].notna().astype(int)
-        return df
-
-    @staticmethod
     def _supply_churn_features_enabled() -> bool:
         """Whether the supply-churn (band-width) features reach the trained set.
 
@@ -3002,10 +2956,6 @@ class ItemForecaster:
         # production build passes compute_volume=False. See engineer_features.
         if compute_volume:
             df = self._compute_volume_features(df, grouped)
-        if self._bid_features_enabled():
-            df = self._compute_bid_features(df)
-        if self._stattrak_feature_enabled():
-            df = self._compute_stattrak_feature(df)
         if self._supply_churn_features_enabled():
             df = self._compute_supply_churn_features(df)
 
@@ -5047,8 +4997,6 @@ class ItemForecaster:
     # votes as a price. Local research dataset only; a missing file is a no-op.
     _SIDECARS: ClassVar[dict[str, list[str]]] = {
         "volume-panel.parquet": ["steam_volume", "steam_sale_median"],
-        "bid-panel.parquet": ["buff_bid"],
-        "stattrak-panel.parquet": ["st_premium"],
         "supply-history.parquet": ["buff_listing_count"],
     }
 
@@ -5064,10 +5012,6 @@ class ItemForecaster:
         """
         if fname == "volume-panel.parquet":
             return include_volume_panel
-        if fname == "bid-panel.parquet":
-            return self._bid_features_enabled()
-        if fname == "stattrak-panel.parquet":
-            return self._stattrak_feature_enabled()
         if fname == "supply-history.parquet":
             return self._supply_churn_features_enabled()
         return True
@@ -7764,18 +7708,15 @@ class ItemForecaster:
             "n_ask_sources",
             # Raw sidecar columns from _attach_sidecars. Each maps to
             # _feature_group()'s "other" bucket, which the default
-            # allowlist drops -- but the BID/STATTRAK A/B widens the
+            # allowlist drops -- but an A/B can widen the
             # allowlist to admit "other", and buff_listing_count has no
             # gating flag at all (dense in training, NULL at serving:
             # availability leakage). Only the derived, flag-gated
-            # columns (bid_ask_spread, bid_present, st_premium_present,
-            # the volume_* features) may ever be selectable; the raw
+            # columns (the volume_* features) may ever be selectable; the raw
             # sidecar literals must not be. steam_sale_median is the
             # volume panel's helper price column, not a feature. (The
             # raw "volume" column was already excluded above, alongside
             # "price" -- unrelated to this addition.)
-            "buff_bid",
-            "st_premium",
             "buff_listing_count",
             "steam_sale_median",
             # The clean-cohort mask. `prepare_targets` adds it after
