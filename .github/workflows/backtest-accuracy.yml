@@ -57,6 +57,12 @@ jobs:
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Queue, never cancel: the publish step is a lease-protected force-push, so a second
+    # overlapping run was rejected with "stale info" (2026-12-12). The queued run checks
+    # out the first run's result.
+    concurrency:
+      group: ${{ github.workflow }}-backtest
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code
