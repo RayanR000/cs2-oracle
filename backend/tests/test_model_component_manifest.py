@@ -61,3 +61,14 @@ def test_empty_model_dir_requires_nothing(tmp_path):
 
     f = ItemForecaster(serving_reads=True, model_dir=str(tmp_path))
     assert f._require_centre_artifacts() == []  # no artifact yet: retrain path, not an error
+
+
+def test_save_removes_ranking_heads_this_run_did_not_train(tmp_path):
+    """A restored cache must not resurrect a head that training no longer builds."""
+    (tmp_path / "rank_3d.txt").write_text("stale")
+    (tmp_path / "rank_7d.txt").write_text("stale")
+    f = _forecaster(tmp_path)
+    f.ranking_models = {7: MagicMock()}  # h=7 retrained, the rest were not
+    f.save_models()
+    assert not (tmp_path / "rank_3d.txt").exists()
+    assert (tmp_path / "rank_7d.txt").exists()  # the mock wrote nothing; an existing file is left alone

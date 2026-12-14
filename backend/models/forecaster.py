@@ -9781,6 +9781,15 @@ class ItemForecaster:
                 _n_rank += 1
         if _n_rank:
             logger.info(f"  Saved {_n_rank} ranking heads")
+        # A head this run did not train must not survive in the restored model cache: the loader
+        # would resurrect it and keep emitting a stale rank_score (RANKING_HEAD was switched off
+        # 2026-12-13, docs/changelog/2026-12-13-ranking-head-dropped.md).
+        for horizon in self.HORIZONS:
+            if self.ranking_models.get(horizon) is None:
+                stale = os.path.join(self.model_dir, f"rank_{horizon}d.txt")
+                if os.path.exists(stale):
+                    os.remove(stale)
+                    logger.info(f"  Removed stale ranking head {stale}")
 
         # Save anomaly classifiers.
         _n_anom = 0
