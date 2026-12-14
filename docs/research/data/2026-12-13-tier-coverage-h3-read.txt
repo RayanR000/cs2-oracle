@@ -1,0 +1,12 @@
+h=3: 20 dates (first 20 on or after 2026-11-19)
+      coverage   rows
+tier                 
+1         67.8  12869
+2         73.4   4217
+3         88.2   1574
+4         81.9    486
+5         81.9     94
+G   = +20.4pp  90% CI [+18.2, +23.4]
+G_w = +9.9pp  90% CI [+7.5, +11.8]
+placebo G mean -0.17pp, 90% interval [-2.0, +1.7]
+verdict: PASS
