@@ -138,6 +138,19 @@ class _Session:
 
 
 class TestCollect:
+    @pytest.fixture(autouse=True)
+    def _clock(self, monkeypatch):
+        """collect() stamps datetime.now(UTC); the fixture feed is dated near AT, so pin the clock
+        or the frozen-feed guard (MAX_FEED_AGE) trips as the fixture ages."""
+        import collectors.steam_listings as sl
+
+        class _Pinned(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return AT
+
+        monkeypatch.setattr(sl, "datetime", _Pinned)
+
     def test_summary_carries_the_row_count_the_zero_row_guard_reads(self, tmp_path):
         sess = _Session(_Resp(payload=_payload(_entry("A"), _entry("B", volume=0))))
         out = collect(tmp_path, DAY, session=sess)
