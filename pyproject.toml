@@ -29,6 +29,10 @@ probabilistic = [
 torch = [
     "torch>=2.0.0",
 ]
+onnx = [
+    "onnx>=1.16",
+    "onnxruntime>=1.18",
+]
 baseline = [
     "statsforecast>=2.0",
 ]
