@@ -64,7 +64,7 @@ logger = logging.getLogger("tier_feedback_replay")
 
 WINDOW_START = date(2026, 12, 14)
 WINDOW_DATES = 20  # the project's MIN_HEADLINE_DATES
-FIT_DATES = 30
+FIT_DATES = 7  # Amendment 2 (was 30)
 MIN_CELL_ROWS = 200
 TIER_FACTOR_MIN = 0.2  # Amendment 1: floor for the per-tier cells; the pooled factor keeps FACTOR_MIN (0.5)
 PRIMARY_HORIZONS = (3, 7)

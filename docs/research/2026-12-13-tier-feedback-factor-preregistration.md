@@ -36,7 +36,7 @@ and better than the same online factor without the tier dimension?
 - **Cell guard:** a cell with fewer than 200 resolved rows falls back to the horizon's pooled factor (this is what keeps tiers 4-5 and thin days from being noise).
 - **Comparators:** (a) the served band as published; (b) the same online factor pooled over tiers (the
   tierless, lag-aware factor), so a gain is attributable to the tier dimension.
-- **No parameter is tuned.** The 30-date window and 200-row guard are fixed now. A failed bar does not license
+- **No parameter is tuned.** The 7-date window (Amendment 2) and 200-row guard are fixed now. A failed bar does not license
   changing them.
 
 ## Panel and statistics
@@ -130,3 +130,19 @@ rehearsal also showed the online factor lags a level shift by about 8-10 days (0
 needed about 0.70). That is the prereg's stated core risk, not a defect, and it is not amended.
 
 **Still no tuning.** A failed bar does not license changing 0.2, the window or the guard.
+
+## Amendment 2 (2026-12-15, before any official read)
+
+**Disclosure.** I compared six variants walk-forward on pre-12-14 history only (`scripts/archive/tier_feedback_walkforward_explore.py`,
+output `data/2026-12-15-tier-feedback-walkforward-explore.txt`): tierless and per-tier, each with a 30, 14 and 7 date refit window, per-tier
+floor 0.2. Two periods (10-15..11-18, 11-19..12-05), h=3 and h=7. The 11-19 period is the one the tier read used, so these data
+were seen, and the winner was picked from six variants on them: its numbers are optimistic. They are development evidence, not a result.
+
+**Rule stated before running:** lowest mean |coverage - 80| over tiers 1-3, both horizons, both periods, subject to interval score
+vs served <= 1.02 everywhere. **Winner:** per-tier, 7-date window (mean miss 3.3pp; 14 dates 3.9; 30 dates 6.0; tierless 7.2-7.9;
+served 7.8). The 30-date window lagged the late-November shift too long.
+
+**The change.** `FIT_DATES` 30 -> 7. Everything else is unchanged (0.2 tier floor, 200-row guard with pooled fallback, bars, placebo,
+window, read dates). The warm-up is now 7 dates, not 30; the minimum-dates gate is unchanged.
+
+**Still no tuning.** A failed bar does not license changing 7, 0.2 or the guard.

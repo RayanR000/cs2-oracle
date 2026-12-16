@@ -177,7 +177,7 @@ def test_lag_rule_a_row_resolved_after_t_never_enters_the_fit():
     t = np.datetime64(START + timedelta(days=5), "D")
     tiers = panel["tier"].to_numpy()
     before = tfr.factor_map(panel, t, tiers, tiered=True)
-    # a wild miss, forecast long ago (so it is inside the 30-date fit window) but resolved after t
+    # a wild miss, forecast long ago (so it is inside the fit window) but resolved after t
     late = Row(
         START - timedelta(days=2),
         START + timedelta(days=6),

@@ -1,0 +1,36 @@
+h=3 P1 10-15..11-18  served           all 81.7 t1 78.7 t2 87.1 t3 93.9  |dev|   7.4  score/served 1.000
+h=3 P1 10-15..11-18  tierless w30     all 80.1 t1 76.4 t2 86.9 t3 93.8  |dev|   8.1  score/served 1.000
+h=3 P1 10-15..11-18  tierless w14     all 80.3 t1 76.8 t2 86.9 t3 93.9  |dev|   8.0  score/served 1.001
+h=3 P1 10-15..11-18  tierless w7      all 80.2 t1 76.6 t2 87.0 t3 93.8  |dev|   8.1  score/served 1.003
+h=3 P1 10-15..11-18  tiered w30 f0.2  all 80.2 t1 80.5 t2 80.1 t3 78.0  |dev|   0.9  score/served 0.984
+h=3 P1 10-15..11-18  tiered w14 f0.2  all 80.2 t1 80.1 t2 80.5 t3 80.0  |dev|   0.2  score/served 0.985
+h=3 P1 10-15..11-18  tiered w7 f0.2   all 79.8 t1 79.7 t2 80.0 t3 79.2  |dev|   0.4  score/served 0.986
+h=3 P2 11-19..12-05  served           all 71.1 t1 67.7 t2 76.4 t3 89.0  |dev|   8.3  score/served 1.000
+h=3 P2 11-19..12-05  tierless w30     all 72.6 t1 69.0 t2 78.7 t3 89.8  |dev|   7.4  score/served 1.002
+h=3 P2 11-19..12-05  tierless w14     all 74.9 t1 71.4 t2 80.9 t3 90.8  |dev|   6.8  score/served 1.009
+h=3 P2 11-19..12-05  tierless w7      all 76.1 t1 72.7 t2 82.2 t3 92.0  |dev|   7.1  score/served 1.022
+h=3 P2 11-19..12-05  tiered w30 f0.2  all 71.5 t1 72.2 t2 70.0 t3 68.6  |dev|   9.8  score/served 0.991
+h=3 P2 11-19..12-05  tiered w14 f0.2  all 74.4 t1 75.0 t2 72.8 t3 71.6  |dev|   6.9  score/served 0.998
+h=3 P2 11-19..12-05  tiered w7 f0.2   all 76.1 t1 76.7 t2 74.6 t3 73.9  |dev|   4.9  score/served 1.005
+h=7 P1 10-15..11-18  served           all 83.1 t1 80.9 t2 86.7 t3 92.7  |dev|   6.8  score/served 1.000
+h=7 P1 10-15..11-18  tierless w30     all 82.1 t1 79.7 t2 86.0 t3 92.1  |dev|   6.1  score/served 1.004
+h=7 P1 10-15..11-18  tierless w14     all 81.0 t1 78.6 t2 85.1 t3 91.3  |dev|   5.9  score/served 1.006
+h=7 P1 10-15..11-18  tierless w7      all 80.4 t1 78.0 t2 84.5 t3 90.8  |dev|   5.8  score/served 1.002
+h=7 P1 10-15..11-18  tiered w30 f0.2  all 81.7 t1 83.2 t2 79.1 t3 75.4  |dev|   2.9  score/served 0.996
+h=7 P1 10-15..11-18  tiered w14 f0.2  all 80.6 t1 81.4 t2 78.8 t3 77.2  |dev|   1.8  score/served 0.997
+h=7 P1 10-15..11-18  tiered w7 f0.2   all 80.1 t1 80.8 t2 78.3 t3 78.0  |dev|   1.5  score/served 0.995
+h=7 P2 11-19..12-05  served           all 70.9 t1 67.9 t2 75.0 t3 88.9  |dev|   8.7  score/served 1.000
+h=7 P2 11-19..12-05  tierless w30     all 69.0 t1 65.7 t2 73.1 t3 89.2  |dev|  10.1  score/served 1.007
+h=7 P2 11-19..12-05  tierless w14     all 71.9 t1 68.4 t2 76.6 t3 91.6  |dev|   8.8  score/served 1.004
+h=7 P2 11-19..12-05  tierless w7      all 74.0 t1 70.9 t2 78.2 t3 92.2  |dev|   7.7  score/served 1.015
+h=7 P2 11-19..12-05  tiered w30 f0.2  all 68.9 t1 69.0 t2 66.6 t3 73.6  |dev|  10.3  score/served 0.997
+h=7 P2 11-19..12-05  tiered w14 f0.2  all 72.0 t1 71.8 t2 70.2 t3 77.3  |dev|   6.9  score/served 0.994
+h=7 P2 11-19..12-05  tiered w7 f0.2   all 74.1 t1 74.9 t2 70.8 t3 74.7  |dev|   6.5  score/served 1.009
+
+tiered w7 f0.2   mean |dev|  3.34  score cap ok
+tiered w14 f0.2  mean |dev|  3.94  score cap ok
+tiered w30 f0.2  mean |dev|  5.95  score cap ok
+tierless w7      mean |dev|  7.18  score cap VIOLATED
+tierless w14     mean |dev|  7.39  score cap ok
+served           mean |dev|  7.79  score cap ok
+tierless w30     mean |dev|  7.93  score cap ok
