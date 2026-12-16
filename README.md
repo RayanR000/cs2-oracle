@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://rayanr000.github.io/cs2-oracle/">Live site</a> ·
   <a href="docs/PORTFOLIO.md">Write-up</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#how-it-works">How it works</a> ·

@@ -45,9 +45,10 @@ keep it simple.
   - Home: search, plus a headline accuracy card.
   - Item page: as sketched below.
   - Accuracy page: hit rate by tier and horizon, and a weekly line against the 80% target.
-- **Deploy:** a step at the end of `backtest-accuracy.yml`, the last link in the nightly chain, runs the export, builds,
-  and publishes to GitHub Pages from the public `cs2-oracle` repo. The data repo stays private; only the exported JSON
-  is public.
+- **Deploy:** a separate workflow, `site.yml`, runs after each successful `backtest-accuracy.yml` run (the last link
+  of the nightly chain). It runs the export, builds, and publishes to GitHub Pages from the public `cs2-oracle` repo, so a
+  site failure cannot fail the chain. (This changed from the first draft's step inside `backtest-accuracy.yml`.) The
+  data repo stays private; only the exported JSON is public.
 
 ```
 AK-47 | Redline (Field-Tested)        $14.20  · as of Dec 16
