@@ -249,3 +249,14 @@ def test_render_and_overall():
     assert tfr.overall({3: "PASS", 7: "UNDERPOWERED"}) == "UNDERPOWERED"
     assert tfr.overall({3: "VOID", 7: "KILL"}) == "VOID"
     assert isinstance(pd.Series([1]).sum(), (int, np.integer))
+
+
+def test_a_tier_cell_may_narrow_below_the_pooled_floor():
+    """Amendment 1: a tier that needs a band under half the base band is not held at FACTOR_MIN."""
+    rows = _panel({1: 0.2 / Z80, 2: 0.2 / Z80, 3: 0.02})  # tier 3 needs a factor far below 0.5
+    panel = _prepared(rows)
+    t = np.datetime64(START, "D")
+    f = tfr.factor_map(panel, t, panel["tier"].to_numpy(), tiered=True)
+    assert tfr.TIER_FACTOR_MIN <= f[3] < tfr.FACTOR_MIN
+    pooled = tfr.factor_map(panel, t, panel["tier"].to_numpy(), tiered=False)
+    assert min(pooled.values()) >= tfr.FACTOR_MIN  # the tierless comparator keeps the old floor

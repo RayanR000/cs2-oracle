@@ -106,3 +106,27 @@ after the forecast date, thin cell, clamp, band-multiplier rebase, placebo, void
 the freeze commit.** It reads the partitions, refuses before 20 window dates, writes no artifact. Smoke-tested
 against the live partitions on 2026-12-13: it loads the h=3 and h=7 panels, and refuses (0 window dates).
 Writing the tests exposed one verdict bug (identical bands escaped KILL by float noise); fixed, with tests.
+
+## Amendment 1 (2026-12-15, before any official read)
+
+**Disclosure first.** After the freeze (#180) and before any number from the real window (dates on or after
+2026-12-14), I ran the frozen instrument as a rehearsal on three EARLIER windows (first 20 dates on or after
+10-15, 11-01 and 11-19; h=3 and h=7; NOT the preregistered window). The 11-19 window is the one the tier read
+already used. Those runs are exploratory and prove nothing. They exposed a defect in the frozen rule.
+
+**The defect.** The fit rule clamps every factor to `[FACTOR_MIN, FACTOR_MAX] = [0.5, 2.0]`. The stale-factor
+diagnosis (`2026-12-13-stale-feedback-factor.md`) found tier 3 needs 0.18-0.47 in every week, below the floor.
+In the rehearsal the tier-3 factor sat at 0.500 on every date checked, tier 3 stayed over-covered (85.7% at
+h=3 on the 11-19 window) and the tier gap fell from +20.8pp only to +13.0pp, against a KILL bar of 5pp. As
+frozen, the replay cannot close the gap it exists to test, so a KILL would say nothing about the tier idea.
+
+**The change.** Per-tier cells (tiers 1-3) are clamped to `[TIER_FACTOR_MIN, FACTOR_MAX]` with
+`TIER_FACTOR_MIN = 0.2`. It is fixed from the diagnosis's observed range (lowest weekly need 0.18), not tuned
+on any replay output. The pooled factor, the tierless comparator and the pooled fallback keep the 0.5 floor, so
+bar 4 still compares against the unchanged tierless band. Instrument and test updated (one new test).
+
+**Unchanged.** Window, fit rule otherwise, 30-date window, 200-row guard, bars, placebo, read dates. The
+rehearsal also showed the online factor lags a level shift by about 8-10 days (0.54 on 11-22, 0.68 on 12-10,
+needed about 0.70). That is the prereg's stated core risk, not a defect, and it is not amended.
+
+**Still no tuning.** A failed bar does not license changing 0.2, the window or the guard.
