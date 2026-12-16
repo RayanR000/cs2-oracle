@@ -122,7 +122,6 @@ class TestBlockBootstrapWidensWithClustering:
 def test_bootstrap_ci_matches_single_draw():
     """Block-wise drawing is bit-identical to the original one-shot (n_resamples, n) draw."""
     import numpy as np
-
     from backtest.scoring import BOOTSTRAP_CI, BOOTSTRAP_RNG_SEED, N_BOOTSTRAP
 
     values = (np.random.default_rng(3).random(2501) < 0.4).astype(float)
