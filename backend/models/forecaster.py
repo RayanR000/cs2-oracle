@@ -6476,12 +6476,13 @@ class ItemForecaster:
         day through the blend chain; `mult` is off by at most `weight * |mult - prior_mult|`,
         and only on the first day after a factor change."""
         mask = prior["mask"]
-        out = np.full(len(mask), float(mult))
+        mult = np.broadcast_to(np.asarray(mult, dtype=float), (len(mask),))  # scalar or per-row
+        out = np.array(mult, dtype=float)
         if not mask.any() or weight <= 0:
             return out
         pm = np.asarray(prior.get("band_mult", np.full(len(mask), np.nan)), dtype=float)
-        pm = np.where(np.isfinite(pm), pm, float(mult))
-        return np.where(mask, (1 - weight) * float(mult) + weight * pm, out)
+        pm = np.where(np.isfinite(pm), pm, mult)
+        return np.where(mask, (1 - weight) * mult + weight * pm, out)
 
     @staticmethod
     def _direction_records(pred_returns, actual_returns, dates) -> list:
@@ -7158,6 +7159,10 @@ class ItemForecaster:
         # no-op) on every artifact below the MIN_FEEDBACK_DATES gate, which is all of
         # them today. Read only through served_qhat_multiplier().
         self.served_coverage_factor: dict[int, float] = {}
+        # The per-(horizon, tier) online refinement of that factor (served_recalibration
+        # `served_tier_factors`): read live at every predict, never persisted -- its 7-date
+        # window would go stale inside a weekly artifact. Empty => the scalar band serves.
+        self.served_tier_factor: dict[int, dict[int, float]] = {}
 
         # The learned band scale (LEARNED_SCALE=1), and the same matched-pair
         # rule as `conformal_beta`: a q_hat calibrated against a learned scale
@@ -7481,6 +7486,36 @@ class ItemForecaster:
         if not np.isfinite(f):
             return 1.0
         return float(np.clip(f, served_recalibration.FACTOR_MIN, served_recalibration.FACTOR_MAX))
+
+    # Serve the per-tier factor (docs/research/2026-12-13-tier-feedback-factor-preregistration.md).
+    # A class constant, not an env knob: a test or gate flips it, production cannot silently.
+    TIER_FEEDBACK = True
+
+    def _refresh_served_tier_factor(self) -> None:
+        """Live-read the per-(horizon, tier) factors; {} (scalar band) on a failed or thin read."""
+        self.served_tier_factor = {}
+        if not self.serving_reads or not self.TIER_FEEDBACK:
+            return
+        self.served_tier_factor = served_recalibration.served_tier_factors(self.HORIZONS)
+
+    def served_tier_multipliers(self, horizon: int, price_arr) -> np.ndarray | None:
+        """Per-row multiplier for *horizon*, cut on the serve-time price tier, or None when the
+        horizon has no tier factors (the scalar `served_qhat_multiplier` serves).
+
+        Sub-$1 rows (tier 0) are outside the factor's cohort and keep the scalar. Every factor is
+        re-clamped on read, as in `served_qhat_multiplier`."""
+        cell = self.served_tier_factor.get(horizon)
+        if not cell:
+            return None
+        scalar = self.served_qhat_multiplier(horizon)
+        lut = np.array(
+            [scalar] + [float(cell.get(k, scalar)) for k in range(1, 6)],
+            dtype=float,
+        )
+        lut = np.where(np.isfinite(lut), lut, scalar)
+        lut = np.clip(lut, served_recalibration.TIER_FACTOR_MIN, served_recalibration.FACTOR_MAX)
+        tiers = np.array([price_tier(float(p)) for p in np.asarray(price_arr, dtype=float)], dtype=int)
+        return lut[tiers]
 
     def _refresh_served_coverage_factor(self) -> None:
         """Live-read the served-coverage factor for every horizon the artifact lacks.
@@ -8414,6 +8449,7 @@ class ItemForecaster:
         Pure extraction from predict() — zero behavioral change.
         """
         self._refresh_served_coverage_factor()
+        self._refresh_served_tier_factor()
 
         # Try to load cached engineered features first (major speedup)
         df = self._load_engineered_cache()
@@ -8727,11 +8763,15 @@ class ItemForecaster:
         # (-q_hat, +q_hat) here, i.e. the old band.
         mult = self.served_qhat_multiplier(horizon)
         q_lo, q_hi = self.band_offsets(horizon)
+        tier_mult = self.served_tier_multipliers(horizon, ctx.current_price_arr)
+        # Per-tier factor: a per-row multiplier on the same signed offsets (scalar when no tier
+        # factors serve), so the band stays one band_signed call.
+        row_mult = mult if tier_mult is None else tier_mult
         low_ret_arr, high_ret_arr = conformal.band_signed(
             mid_ret_arr,
             ctx.sigma_arr,
-            q_lo * mult,
-            q_hi * mult,
+            q_lo * row_mult,
+            q_hi * row_mult,
             self.band_beta(horizon),
             learned_scale=self.band_scale(horizon, ctx.latest_rows, ctx.sigma_arr),
         )
@@ -8760,13 +8800,13 @@ class ItemForecaster:
         # The multiplier each row is SERVED at, recorded so the feedback refit can score it
         # against the base band. The blend below mixes in the prior day's band, which was
         # served at the prior row's multiplier, so a transition day records the blend.
-        band_mult_arr = np.full(len(ctx.item_id_arr), float(mult))
+        band_mult_arr = np.full(len(ctx.item_id_arr), 1.0) * row_mult
         if "blend" not in _disabled:
             prior = self._fetch_prior_forecasts(ctx.item_id_arr, horizon)
             low_ret_arr, mid_ret_arr, high_ret_arr = self._blend_returns_with_prior(
                 low_ret_arr, mid_ret_arr, high_ret_arr, prior, self.FORECAST_BLEND_WEIGHT
             )
-            band_mult_arr = self._blended_band_multiplier(mult, prior, self.FORECAST_BLEND_WEIGHT)
+            band_mult_arr = self._blended_band_multiplier(row_mult, prior, self.FORECAST_BLEND_WEIGHT)
 
         # Per-tier bias correction: threshold-based approach (preferred).
         # Recalibrates classification boundaries to match the true outcome
