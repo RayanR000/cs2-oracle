@@ -366,4 +366,5 @@ def band_signed(
     """
     mid = np.asarray(mid_pct, dtype=float)
     sc = resolve_scale(sigma, beta, learned_scale)
-    return mid + float(q_lo) * sc, mid + float(q_hi) * sc
+    # q_lo/q_hi may be per-row arrays (the served per-tier factor); a scalar is unchanged.
+    return mid + np.asarray(q_lo, dtype=float) * sc, mid + np.asarray(q_hi, dtype=float) * sc

@@ -292,6 +292,157 @@ def _load_panel(read, horizons: Iterable[int], *, since: str | None = None) -> p
     return df[list(PANEL_COLUMNS)]
 
 
+# --- per-(horizon, tier) online factor ----------------------------------------------------------
+#
+# The pooled factor above is one scalar per horizon fit on the whole post-cutover panel. The tier
+# read (docs/changelog/2026-12-15-tier-coverage-h7-read.md) found served coverage climbs with price
+# tier (tier 1 $1-5 at 67.6%, tier 3 $20-100 at 86.3% at h=7), which a scalar cannot fix. This is
+# the rule frozen in docs/research/2026-12-13-tier-feedback-factor-preregistration.md (Amendments
+# 1 and 2), served rather than replayed: per (horizon, tier), the split-conformal 0.80 quantile of
+# the base-band score over the most recent TIER_FIT_DATES forecast dates of RESOLVED rows, tiers
+# 1-3 clamped to [TIER_FACTOR_MIN (0.4), FACTOR_MAX], a thin cell falling back to the horizon's pooled
+# recent-window factor (floor FACTOR_MIN). Tiers 4-5 take that pooled factor. It is read live at
+# every predict and never baked into the artifact: a 7-date window is useless if it is frozen for a
+# week. `scripts/tier_feedback_replay.factor_map` is the reference; a test pins them equal.
+TIER_FIT_DATES = 7
+TIER_MIN_CELL_ROWS = 200
+# 0.4, not the prereg's 0.2: on the 2026-12-16 walk-forward (seen data) 0.4 had the lowest mean tier miss
+# (6.24pp vs 6.57 at 0.2) and a less bad worst case after the December shift. It caps how far a calm
+# week can narrow tier 3 before a jump. docs/changelog/2026-12-16-tier-feedback-factor-served.md
+TIER_FACTOR_MIN = 0.4
+FACTOR_TIERS = (1, 2, 3)
+
+TIER_PANEL_COLUMNS = (
+    "forecast_date",
+    "resolved_at",
+    "horizon_days",
+    "price_tier",
+    "predicted_price_low",
+    "predicted_price_mid",
+    "predicted_price_high",
+    "actual_price",
+    "band_multiplier",
+)
+
+
+def _quantile_factor(r: np.ndarray, floor: float, alpha: float) -> float:
+    return float(np.clip(np.quantile(r, _conformal_level(r.size, alpha)), floor, FACTOR_MAX))
+
+
+def tier_factors_from_panel(
+    panel: pd.DataFrame,
+    horizons: Iterable[int],
+    *,
+    as_of=None,
+    fit_dates: int = TIER_FIT_DATES,
+    min_dates: int = MIN_FEEDBACK_DATES,
+    min_cell_rows: int = TIER_MIN_CELL_ROWS,
+    alpha: float = ALPHA,
+) -> dict[int, dict[int, float]]:
+    """{horizon: {tier 1..5: factor}} from a resolved served-outcome frame (TIER_PANEL_COLUMNS).
+
+    A horizon with fewer than `min_dates` distinct visible forecast dates is OMITTED (the caller
+    serves its scalar factor). `as_of` (a date) applies the lag rule explicitly: only rows with
+    resolved_at <= as_of and forecast_date < as_of are visible. Live, the panel only holds outcomes
+    resolved by now, so None is the same rule."""
+    out: dict[int, dict[int, float]] = {}
+    if panel is None or panel.empty:
+        return out
+    df = panel[panel["price_tier"].to_numpy() >= 1]
+    for h in horizons:
+        rows = df[df["horizon_days"].to_numpy() == h]
+        if rows.empty:
+            continue
+        mid = rows["predicted_price_mid"].to_numpy(dtype=float)
+        low = rows["predicted_price_low"].to_numpy(dtype=float)
+        high = rows["predicted_price_high"].to_numpy(dtype=float)
+        actual = rows["actual_price"].to_numpy(dtype=float)
+        above = actual >= mid
+        half = np.where(above, high - mid, mid - low)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            r = np.where(above, actual - mid, mid - actual) / half * rows["band_multiplier"].to_numpy(dtype=float)
+        dates = pd.to_datetime(rows["forecast_date"]).to_numpy().astype("datetime64[D]")
+        resolved = pd.to_datetime(rows["resolved_at"]).to_numpy().astype("datetime64[D]")
+        tiers = rows["price_tier"].to_numpy()
+        vis = np.isfinite(r) & (half > 0)
+        if as_of is not None:
+            t = np.datetime64(as_of, "D")
+            vis &= (resolved <= t) & (dates < t)
+        days = np.unique(dates[vis])
+        if days.size < min_dates:
+            continue
+        sel = vis & np.isin(dates, days[-fit_dates:])
+        rs, ts = r[sel], tiers[sel]
+        pooled = _quantile_factor(rs, FACTOR_MIN, alpha)
+        cell = {k: pooled for k in range(1, 6)}
+        for k in FACTOR_TIERS:
+            rk = rs[ts == k]
+            if rk.size >= min_cell_rows:
+                cell[k] = _quantile_factor(rk, TIER_FACTOR_MIN, alpha)
+        out[int(h)] = cell
+    return out
+
+
+def _load_tier_panel(read, horizons: Iterable[int], *, since: str | None) -> pd.DataFrame:
+    """Resolved served rows for the tier factor: the replay's cohort (established items, current
+    price >= $1, `excluded_forecast_date` dates dropped, tier cut on the SERVE-TIME current price)."""
+    from backtest.scoring import excluded_forecast_date
+
+    hs = ", ".join(str(int(h)) for h in horizons)
+    where = (
+        f"WHERE o.horizon_days IN ({hs}) AND o.actual_price IS NOT NULL AND o.resolved_at IS NOT NULL "
+        "AND o.current_price >= 1 AND o.predicted_price_mid > 0"
+    )
+    if since is not None:
+        where += f" AND o.forecast_date >= '{date.fromisoformat(since).isoformat()}'"
+    sql = (
+        "SELECT o.forecast_date, o.resolved_at, o.horizon_days, o.current_price, "
+        "o.predicted_price_low, o.predicted_price_mid, o.predicted_price_high, o.actual_price, "
+        "f.band_multiplier AS band_multiplier "
+        "FROM forecast_outcomes o LEFT JOIN item_forecasts f ON f.id = o.forecast_id "
+        f"JOIN items i ON i.id = o.item_id AND {serve_universe.established_sql('i')} "
+        f"{where}"
+    )
+    cols = ["forecast_date", "resolved_at", "horizon_days", "current_price", *TIER_PANEL_COLUMNS[4:]]
+    df = pd.DataFrame(read(sql), columns=cols)
+    if df.empty:
+        return df.assign(price_tier=pd.Series(dtype=int))[list(TIER_PANEL_COLUMNS)]
+    df = df[[excluded_forecast_date(fd) is None for fd in df["forecast_date"]]].copy()
+    df["price_tier"] = [price_tier(float(v)) for v in pd.to_numeric(df["current_price"]).to_numpy()]
+    df["band_multiplier"] = [
+        resolve_band_multiplier(fd, None if pd.isna(m) else m)
+        for fd, m in zip(df["forecast_date"], df["band_multiplier"])
+    ]
+    return df[list(TIER_PANEL_COLUMNS)]
+
+
+def served_tier_factors(
+    horizons: Iterable[int],
+    *,
+    as_of=None,
+    since: str | None = _UNSET,
+) -> dict[int, dict[int, float]]:
+    """Live per-(horizon, tier) factors, or {} on any read failure (the scalar band serves then).
+
+    Same geometry floor and dormancy as `served_coverage_factors`."""
+    if since is _UNSET:
+        since = _geometry_floor()
+    if since is None:
+        return {}
+    from db import ops_store
+
+    try:
+        read = ops_store.reader(("forecast_outcomes", "item_forecasts", "items"))
+        panel = _load_tier_panel(read, horizons, since=since)
+        out = tier_factors_from_panel(panel, horizons, as_of=as_of)
+    except Exception as e:  # a panel read must never fail a forecast
+        logger.warning(f"  tier factors: panel read failed ({type(e).__name__}: {e}); scalar band serves.")
+        return {}
+    for h, cell in out.items():
+        logger.info(f"  {h}d tier factors { {k: round(v, 4) for k, v in cell.items()} }")
+    return out
+
+
 def served_coverage_factors(
     horizons: Iterable[int],
     *,
