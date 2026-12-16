@@ -16,10 +16,10 @@ the modelled-sigma family is the dead end, not band width as such. See
 `docs/changelog/2026-08-15-cs2-oracle-is-a-range-forecaster.md`, and invariant 4 in
 `backend/AGENTS.md` (DA is never quotable alone).
 
-**There is no frontend.** It was deleted on 2026-08-10 to be rebuilt from scratch; see
-`docs/changelog/2026-08-10-frontend-removed.md`. **There is no API either** since Phase 4 PR 5
-(`docs/changelog/2026-11-22-api-retired.md`): the product is the Parquet forecast record until
-the frontend rebuild.
+**The frontend is a static site in `site/`** (Vite + React), rebuilt nightly by `site.yml` after
+Backtest Accuracy from JSON that `backend/scripts/export_site.py` writes, and served on GitHub
+Pages (`docs/changelog/2026-12-16-public-site.md`). It shows ranges and measured coverage only,
+never a direction. **There is no API** since Phase 4 PR 5 (`docs/changelog/2026-11-22-api-retired.md`).
 
 - `backend/` — ML in `models/forecaster.py`,
   batch jobs in `scripts/`. See `backend/AGENTS.md`.

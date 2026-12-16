@@ -1,0 +1,92 @@
+name: Public Site
+
+# Rebuilds the public site after each successful Backtest Accuracy run (the last link of the nightly chain).
+# A separate workflow, so a site failure can never fail the forecast chain; a failed build deploys nothing
+# and the previous site stays up. docs/specs/2026-12-16-public-site-design.md
+on:
+  workflow_run:
+    workflows: ["Backtest Accuracy"]
+    types: [completed]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.13'
+          enable-cache: true
+
+      - name: Install dependencies
+        run: |
+          uv sync --frozen --no-dev
+          echo "$PWD/.venv/bin" >> $GITHUB_PATH
+
+      - name: Checkout ops partitions
+        uses: actions/checkout@v7
+        with:
+          repository: RayanR000/cs2-oracle-data
+          ref: main
+          token: ${{ secrets.CS2_DATA_REPO_TOKEN }}
+          path: archive
+          fetch-depth: 1
+          sparse-checkout: price-archive/ops
+
+      - name: Link price-archive
+        run: ln -s $PWD/archive/price-archive price-archive
+
+      - name: Export site data
+        working-directory: ./backend
+        run: python -m scripts.export_site --out ../site/public/data
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Test and build
+        working-directory: ./site
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

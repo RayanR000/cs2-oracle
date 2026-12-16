@@ -1,0 +1,165 @@
+"""The public-site export (docs/specs/2026-12-16-public-site-design.md)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import pytest
+from db import ops_store
+from scripts import export_site
+
+from tests._rows import ForecastOutcome, Item, ItemForecast
+
+FD = dt.date(2026, 12, 16)
+
+
+def _read():
+    return ops_store.reader(("item_forecasts", "forecast_outcomes", "items"))
+
+
+def _items(session):
+    session.add(Item(id=1, item_id="ak-redline", name="AK-47 | Redline (Field-Tested)", type="skin", is_backfilled=1))
+    session.add(Item(id=2, item_id="cheap", name="Cheap Sticker", type="sticker", is_backfilled=1))
+    session.add(Item(id=3, item_id="gone", name="Not Served", type="skin", is_backfilled=0))
+
+
+def _forecast(session, fid, item_id, fd, h, low, high, price):
+    session.add(
+        ItemForecast(
+            id=fid,
+            item_id=item_id,
+            forecast_date=fd,
+            horizon_days=h,
+            price_low=low,
+            price_mid=(low + high) / 2,
+            price_high=high,
+            current_price=price,
+            direction="up",
+            confidence="high",
+        )
+    )
+
+
+def _seed_forecasts(session):
+    _items(session)
+    _forecast(session, 1, 1, FD - dt.timedelta(days=1), 3, 1.0, 2.0, 10.0)  # older date: ignored
+    _forecast(session, 2, 1, FD, 3, 9.0, 11.0, 10.0)
+    _forecast(session, 3, 1, FD, 7, 8.5, 11.5, 10.0)
+    _forecast(session, 4, 2, FD, 3, 0.4, 0.6, 0.5)  # sub-$1
+    _forecast(session, 5, 3, FD, 3, 9.0, 11.0, 10.0)  # not served
+    session.commit()
+
+
+def _outcome(session, n, fd, h, price, actual, item_id=1):
+    session.add(
+        ForecastOutcome(
+            forecast_id=n,
+            item_id=item_id,
+            forecast_date=fd,
+            horizon_days=h,
+            target_date=fd + dt.timedelta(days=h),
+            base_price=price,
+            current_price=price,
+            predicted_price_low=price * 0.9,
+            predicted_price_mid=price,
+            predicted_price_high=price * 1.1,
+            actual_price=actual,
+            direction_correct=1,
+            abs_error=0.1,
+        )
+    )
+
+
+def test_build_items_latest_date_only_and_skips_sub_dollar(session):
+    _seed_forecasts(session)
+    fd, items = export_site.build_items(_read())
+    assert fd == FD
+    assert [i["id"] for i in items] == [1]
+    assert items[0]["ranges"] == {"3": {"low": 9.0, "high": 11.0}, "7": {"low": 8.5, "high": 11.5}}
+    assert items[0]["tier"] == 2 and "mid" not in items[0]["ranges"]["3"]
+    assert items[0]["name"] == "AK-47 | Redline (Field-Tested)"
+
+
+def test_missing_horizon_is_absent_not_null(session):
+    _seed_forecasts(session)
+    _, items = export_site.build_items(_read())
+    assert "30" not in items[0]["ranges"]
+
+
+def test_accuracy_hit_rate_and_thin_cell_is_none(session):
+    _items(session)
+    d = dt.date(2026, 12, 1)
+    for k in range(250):  # tier 2 ($10): 200 inside [9, 11], 50 outside
+        _outcome(session, k, d, 3, 10.0, 10.0 if k < 200 else 13.0)
+    for k in range(50):  # tier 3 ($50): too thin
+        _outcome(session, 1000 + k, d, 3, 50.0, 50.0)
+    session.commit()
+    acc = export_site.build_accuracy(_read())
+    assert acc["by_tier"]["3"]["2"] == pytest.approx(0.8)
+    assert acc["by_tier"]["3"]["3"] is None
+    assert acc["window_dates"] == 30
+
+
+def test_accuracy_uses_only_last_window_dates(session):
+    _items(session)
+    start = dt.date(2026, 11, 1)
+    for k in range(31):  # the oldest date is all misses; it falls outside a 30-date window
+        _outcome(session, k, start + dt.timedelta(days=k), 3, 10.0, 99.0 if k == 0 else 10.0)
+    session.commit()
+    assert export_site.build_accuracy(_read(), min_rows=1)["by_tier"]["3"]["2"] == 1.0
+
+
+def test_accuracy_skips_sub_dollar_and_unestablished(session):
+    _items(session)
+    d = dt.date(2026, 12, 1)
+    _outcome(session, 1, d, 3, 10.0, 10.0)
+    _outcome(session, 2, d, 3, 10.0, 99.0, item_id=3)  # not established
+    _outcome(session, 3, d, 3, 0.5, 9.0, item_id=2)  # sub-$1
+    session.commit()
+    acc = export_site.build_accuracy(_read(), min_rows=1)
+    assert acc["by_tier"]["3"] == {"1": None, "2": 1.0, "3": None, "4": None, "5": None}
+
+
+def test_weekly_series(session):
+    _items(session)
+    for k in range(14):
+        _outcome(session, k, dt.date(2026, 11, 30) + dt.timedelta(days=k), 7, 10.0, 10.0 if k < 7 else 99.0)
+    session.commit()
+    weekly = export_site.build_accuracy(_read(), min_rows=1)["weekly"]
+    assert weekly == [
+        {"week": "2026-11-30", "horizon": 7, "hit_rate": 1.0},
+        {"week": "2026-12-07", "horizon": 7, "hit_rate": 0.0},
+    ]
+
+
+def test_write_site_data_refuses_empty_and_leaves_old_output(tmp_path, session):
+    _items(session)
+    session.commit()
+    out = tmp_path / "data"
+    out.mkdir()
+    (out / "keep.txt").write_text("old")
+    with pytest.raises(RuntimeError, match="no forecasts"):
+        export_site.write_site_data(out, _read())
+    assert (out / "keep.txt").read_text() == "old"
+
+
+def test_write_site_data_files(tmp_path, session):
+    _seed_forecasts(session)
+    counts = export_site.write_site_data(tmp_path / "data", _read())
+    assert counts["items"] == 1
+    meta = json.loads((tmp_path / "data/meta.json").read_text())
+    assert meta["forecast_date"] == "2026-12-16" and meta["n_items"] == 1
+    item = (tmp_path / "data/item/1.json").read_text()
+    assert json.loads(item)["forecast_date"] == "2026-12-16"
+    assert "direction" not in item and "confidence" not in item
+    assert json.loads((tmp_path / "data/items.json").read_text()) == [
+        {"id": 1, "name": "AK-47 | Redline (Field-Tested)", "tier": 2, "current_price": 10.0}
+    ]
+    assert "by_tier" in json.loads((tmp_path / "data/accuracy.json").read_text())
+
+
+def test_cli_exits_1_when_empty(tmp_path, session, capsys):
+    _items(session)
+    session.commit()
+    assert export_site.main(["--out", str(tmp_path / "data")]) == 1
