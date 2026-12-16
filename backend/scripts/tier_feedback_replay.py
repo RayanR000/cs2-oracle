@@ -16,7 +16,7 @@ For a horizon, on the FIRST WINDOW_DATES scoreable forecast dates >= WINDOW_STAR
 FIT RULE (frozen). At forecast date t the factor for a cell is the split-conformal 0.80 quantile
 (`served_recalibration._conformal_level`) of the BASE-band nonconformity score r * band_multiplier,
 over rows with `resolved_at` <= t, in the cell's most recent FIT_DATES forecast dates, clamped to
-[FACTOR_MIN, FACTOR_MAX]. A cell under MIN_CELL_ROWS falls back to the pooled factor. Under
+[FACTOR_MIN, FACTOR_MAX] (per-tier cells: [TIER_FACTOR_MIN, FACTOR_MAX], Amendment 1). A cell under MIN_CELL_ROWS falls back to the pooled factor. Under
 MIN_FEEDBACK_DATES distinct dates the band stays as published. LAG RULE: a row resolved after t
 never enters the fit.
 
@@ -66,6 +66,7 @@ WINDOW_START = date(2026, 12, 14)
 WINDOW_DATES = 20  # the project's MIN_HEADLINE_DATES
 FIT_DATES = 30
 MIN_CELL_ROWS = 200
+TIER_FACTOR_MIN = 0.2  # Amendment 1: floor for the per-tier cells; the pooled factor keeps FACTOR_MIN (0.5)
 PRIMARY_HORIZONS = (3, 7)
 REPORTED_HORIZONS = (14,)
 DESCRIPTIVE_HORIZONS = (30,)
@@ -150,8 +151,8 @@ def window_dates(panel: pd.DataFrame, n: int = WINDOW_DATES, start: date = WINDO
 # --- the factor --------------------------------------------------------------------------------
 
 
-def _quantile_factor(r: np.ndarray) -> float:
-    return float(np.clip(np.quantile(r, _conformal_level(r.size, ALPHA)), FACTOR_MIN, FACTOR_MAX))
+def _quantile_factor(r: np.ndarray, floor: float = FACTOR_MIN) -> float:
+    return float(np.clip(np.quantile(r, _conformal_level(r.size, ALPHA)), floor, FACTOR_MAX))
 
 
 def factor_map(panel: pd.DataFrame, t, tiers: np.ndarray, *, tiered: bool) -> dict[int, float] | None:
@@ -175,7 +176,7 @@ def factor_map(panel: pd.DataFrame, t, tiers: np.ndarray, *, tiered: bool) -> di
         for k in TIERS:
             rk = r[tt == k]
             if rk.size >= MIN_CELL_ROWS:
-                out[k] = _quantile_factor(rk)
+                out[k] = _quantile_factor(rk, TIER_FACTOR_MIN)
     return out
 
 
