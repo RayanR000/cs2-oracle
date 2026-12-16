@@ -1,0 +1,44 @@
+:root {
+  --bg: #15171c;
+  --surface: #1d2027;
+  --line: #2b2f38;
+  --text: #e6e8ec;
+  --muted: #9097a3;
+  --accent: #8fb3ff;
+  --warn: #e8c27a;
+  color-scheme: dark;
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.shell { max-width: 760px; margin: 0 auto; padding: 24px 20px 48px; min-height: 100vh; display: flex; flex-direction: column; }
+main { flex: 1; }
+.top { display: flex; align-items: baseline; gap: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.brand { color: var(--text); font-weight: 600; letter-spacing: 0.01em; }
+.asof { margin-left: auto; color: var(--muted); font-size: 0.875rem; }
+.banner { margin-top: 16px; padding: 10px 14px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); }
+h1 { font-size: 1.75rem; font-weight: 600; margin: 40px 0 8px; }
+h2 { font-size: 1.125rem; font-weight: 600; margin: 32px 0 8px; }
+.lede { color: var(--muted); margin: 0 0 24px; max-width: 60ch; }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+.search { width: 100%; padding: 12px 14px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.search:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.results { list-style: none; padding: 0; margin: 8px 0 0; }
+.results a { display: grid; grid-template-columns: 1fr auto auto; gap: 16px; padding: 10px 4px; border-bottom: 1px solid var(--line); color: var(--text); }
+.results a:hover { background: var(--surface); text-decoration: none; }
+.price, .num { font-variant-numeric: tabular-nums; }
+.ranges { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.ranges td, .ranges th { padding: 12px 4px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
+.ranges th { color: var(--muted); font-size: 0.875rem; }
+.ranges .num { text-align: right; }
+.note { margin-top: 20px; color: var(--muted); font-size: 0.9375rem; max-width: 62ch; }
+.chart { margin-top: 16px; height: 280px; }
+footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.8125rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

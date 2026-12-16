@@ -1,0 +1,47 @@
+export type Meta = { forecast_date: string; generated_at: string; n_items: number }
+export type ItemSummary = { id: number; name: string; tier: number; current_price: number }
+export type Range = { low: number; high: number }
+export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range> }
+export type WeeklyPoint = { week: string; horizon: number; hit_rate: number }
+export type Accuracy = {
+  window_dates: number
+  by_tier: Record<string, Record<string, number | null>>
+  weekly: WeeklyPoint[]
+}
+
+export const HORIZONS = [3, 7, 14, 30] as const
+
+export const TIER_LABEL: Record<number, string> = {
+  1: '$1–5',
+  2: '$5–20',
+  3: '$20–100',
+  4: '$100–1,000',
+  5: '$1,000+',
+}
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(`./data/${path}`)
+  if (!res.ok) throw new Error(`${path}: ${res.status}`)
+  return (await res.json()) as T
+}
+
+export const loadMeta = () => getJson<Meta>('meta.json')
+export const loadItems = () => getJson<ItemSummary[]>('items.json')
+export const loadItem = (id: number) => getJson<ItemDetail>(`item/${id}.json`)
+export const loadAccuracy = () => getJson<Accuracy>('accuracy.json')
+
+/** Whole days between a YYYY-MM-DD forecast date and the viewer's local today. */
+export function staleDays(forecastDate: string, today: Date): number {
+  const [y, m, d] = forecastDate.split('-').map(Number)
+  const fd = Date.UTC(y, m - 1, d)
+  const td = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
+  return Math.round((td - fd) / 86_400_000)
+}
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+export const formatUsd = (n: number) => usd.format(n)
+
+export function formatDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+}
