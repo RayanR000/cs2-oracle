@@ -300,13 +300,16 @@ def _load_panel(read, horizons: Iterable[int], *, since: str | None = None) -> p
 # the rule frozen in docs/research/2026-12-13-tier-feedback-factor-preregistration.md (Amendments
 # 1 and 2), served rather than replayed: per (horizon, tier), the split-conformal 0.80 quantile of
 # the base-band score over the most recent TIER_FIT_DATES forecast dates of RESOLVED rows, tiers
-# 1-3 clamped to [TIER_FACTOR_MIN, FACTOR_MAX], a thin cell falling back to the horizon's pooled
+# 1-3 clamped to [TIER_FACTOR_MIN (0.4), FACTOR_MAX], a thin cell falling back to the horizon's pooled
 # recent-window factor (floor FACTOR_MIN). Tiers 4-5 take that pooled factor. It is read live at
 # every predict and never baked into the artifact: a 7-date window is useless if it is frozen for a
 # week. `scripts/tier_feedback_replay.factor_map` is the reference; a test pins them equal.
 TIER_FIT_DATES = 7
 TIER_MIN_CELL_ROWS = 200
-TIER_FACTOR_MIN = 0.2
+# 0.4, not the prereg's 0.2: on the 2026-12-16 walk-forward (seen data) 0.4 had the lowest mean tier miss
+# (6.24pp vs 6.57 at 0.2) and a less bad worst case after the December shift. It caps how far a calm
+# week can narrow tier 3 before a jump. docs/changelog/2026-12-16-tier-feedback-factor-served.md
+TIER_FACTOR_MIN = 0.4
 FACTOR_TIERS = (1, 2, 3)
 
 TIER_PANEL_COLUMNS = (

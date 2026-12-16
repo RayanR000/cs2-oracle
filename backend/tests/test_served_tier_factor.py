@@ -23,6 +23,7 @@ from tests.test_tier_feedback_replay import GRADIENT, START, Row, _panel, _reade
 def _no_geometry_floor(monkeypatch):
     monkeypatch.setattr(tfr, "_geometry_floor", lambda: None)
     monkeypatch.setattr(tfr.serve_universe, "established_sql", lambda alias: "TRUE")
+    monkeypatch.setattr(tfr, "TIER_FACTOR_MIN", sr.TIER_FACTOR_MIN)  # served floor differs from the prereg's
 
 
 def _live_frame(rows: list[Row], horizon: int) -> pd.DataFrame:
