@@ -1,0 +1,75 @@
+import { useEffect, useMemo, useState } from 'react'
+import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { HORIZONS, loadAccuracy, TIER_LABEL, type Accuracy } from '../data'
+
+const COLORS: Record<number, string> = { 3: '#8fb3ff', 7: '#b8a3f5', 14: '#7fd1c1', 30: '#e8c27a' }
+const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`)
+
+export function AccuracyPage() {
+  const [acc, setAcc] = useState<Accuracy | null>(null)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    loadAccuracy().then(setAcc).catch(() => setError(true))
+  }, [])
+  const series = useMemo(() => {
+    if (!acc) return []
+    const byWeek = new Map<string, Record<string, number | string>>()
+    for (const p of acc.weekly) {
+      const row = byWeek.get(p.week) ?? { week: p.week }
+      row[`h${String(p.horizon).padStart(2, '0')}`] = Math.round(p.hit_rate * 1000) / 10
+      byWeek.set(p.week, row)
+    }
+    return [...byWeek.values()].sort((a, b) => String(a.week).localeCompare(String(b.week)))
+  }, [acc])
+
+  if (error) return <p className="muted">Could not load the accuracy record.</p>
+  if (!acc) return <p className="muted">Loading…</p>
+  const tiers = Object.keys(TIER_LABEL).map(Number)
+
+  return (
+    <section>
+      <h1>How often were the ranges right?</h1>
+      <p className="lede">
+        Every range aims to contain the real price 80% of the time. This is the measured share that did, on items
+        worth $1 or more, over the last {acc.window_dates} scored days. Bad weeks stay in.
+      </p>
+      <table className="ranges">
+        <thead>
+          <tr>
+            <th>Price group</th>
+            {HORIZONS.map((h) => <th key={h} className="num">{h} days</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {tiers.map((t) => (
+            <tr key={t}>
+              <td>{TIER_LABEL[t]}</td>
+              {HORIZONS.map((h) => <td key={h} className="num">{pct(acc.by_tier[String(h)]?.[String(t)])}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="note">— means not enough scored forecasts yet to give an honest number.</p>
+      <h2>Week by week</h2>
+      {series.length === 0 ? (
+        <p className="muted">Not enough scored weeks yet.</p>
+      ) : (
+        <div className="chart">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={series} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+              <CartesianGrid stroke="#2b2f38" vertical={false} />
+              <XAxis dataKey="week" stroke="#9097a3" fontSize={12} />
+              <YAxis domain={[(min: number) => Math.max(0, Math.floor((min - 5) / 10) * 10), 100]} allowDecimals={false} tickFormatter={(v: number) => `${v}%`} stroke="#9097a3" fontSize={12} />
+              <Tooltip formatter={(v) => `${v}%`} contentStyle={{ background: '#1d2027', border: '1px solid #2b2f38' }} />
+              <Legend itemSorter="dataKey" />
+              <ReferenceLine y={80} stroke="#9097a3" strokeDasharray="4 4" label={{ value: 'target 80%', fill: '#9097a3', fontSize: 12, position: 'insideTopRight' }} />
+              {HORIZONS.map((h) => (
+                <Line key={h} type="monotone" dataKey={`h${String(h).padStart(2, '0')}`} name={`${h} days`} stroke={COLORS[h]} dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </section>
+  )
+}
