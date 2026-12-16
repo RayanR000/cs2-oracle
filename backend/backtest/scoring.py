@@ -25,6 +25,7 @@ FLAT_TOLERANCE = 0.005
 N_BOOTSTRAP = 1000
 BOOTSTRAP_CI = 95
 BOOTSTRAP_RNG_SEED = 42
+_BOOTSTRAP_BLOCK = 16  # resamples drawn per block in bootstrap_ci
 CONFIDENCE_TARGET_ACCURACY = 80.0
 
 # Suffixes `scripts/forecast_prices.py` used to append to MODEL_VERSION to
@@ -290,11 +291,15 @@ def bootstrap_ci(values, n_resamples=N_BOOTSTRAP, ci=BOOTSTRAP_CI):
     rng = np.random.default_rng(BOOTSTRAP_RNG_SEED)
     n = len(values)
     arr = np.asarray(values, dtype=float)
-    # Single vectorized draw: bit-identical to the per-iteration
-    # rng.choice(arr, size=n) loop (Generator.choice on an array draws
-    # integers internally), in one (n_resamples, n) operation.
-    indices = rng.choice(n, size=(n_resamples, n), replace=True)
-    stats = arr[indices].mean(axis=1)
+    # Drawn in row blocks, not as one (n_resamples, n) array: that array is
+    # n_resamples * n int64s, 8.4 GB for the 540k-row <$1 cohort, against a
+    # 7 GB CI runner. Generator.choice draws one stream, so the blocks are
+    # bit-identical to the single draw (pinned by
+    # test_bootstrap_ci_matches_single_draw).
+    stats = np.empty(n_resamples)
+    for start in range(0, n_resamples, _BOOTSTRAP_BLOCK):
+        k = min(_BOOTSTRAP_BLOCK, n_resamples - start)
+        stats[start : start + k] = arr[rng.choice(n, size=(k, n), replace=True)].mean(axis=1)
     alpha = (100 - ci) / 2
     return (
         round(float(np.percentile(stats, alpha)), 4),
