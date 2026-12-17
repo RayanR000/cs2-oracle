@@ -113,7 +113,6 @@ def _as_date(value) -> date | None:
 def load_price_panel(archive_dir: Path | None = None) -> pd.DataFrame:
     """Daily median across spot sources (not `aggregator_sync`), through `prices_relation` with the universe filter."""
     import duckdb
-
     from db.archive import prices_relation
     from models.item_parser import archive_universe_sql_filter
 
@@ -213,16 +212,17 @@ def pooled_coverage(p: pd.DataFrame, high: bool) -> tuple[float, float, int]:
     return 100 * float(sub["s_hit"].mean()), 100 * float(sub["c_hit"].mean()), len(sub)
 
 
-def verdict(
-    n_high: int, s_cov: float, c_cov: float, ratio_lo: float, ratio_hi: float, calm_ratio: float
-) -> str:
+def verdict(n_high: int, s_cov: float, c_cov: float, ratio_lo: float, ratio_hi: float, calm_ratio: float) -> str:
     """PASS | KILL | NOT_PASS | INCONCLUSIVE for one primary horizon (the prereg's bars)."""
     if n_high < MIN_HIGH_DATES:
         return "INCONCLUSIVE"
     closer = abs(c_cov - 100 * TARGET) < abs(s_cov - 100 * TARGET)
     if not closer or ratio_lo > BAR_COST_UPPER:
         return "KILL"
-    bar1 = abs(c_cov - 100 * TARGET) <= COVERAGE_TOL_PP or (abs(s_cov - 100 * TARGET) - abs(c_cov - 100 * TARGET)) >= CLOSER_BY_PP
+    bar1 = (
+        abs(c_cov - 100 * TARGET) <= COVERAGE_TOL_PP
+        or (abs(s_cov - 100 * TARGET) - abs(c_cov - 100 * TARGET)) >= CLOSER_BY_PP
+    )
     bar2 = ratio_hi <= BAR_COST_UPPER
     bar3 = calm_ratio <= BAR_CALM_POINT
     return "PASS" if (bar1 and bar2 and bar3) else "NOT_PASS"
@@ -258,7 +258,7 @@ def read_horizon(
     panel = first_dates(panel, n_window)
     p = score_panel(panel, compute_rel(prices))
     d = per_date(p)
-    out = {"horizon": horizon, "refused": False, "dates": int(len(d)), "n_high": int(d["high"].sum()), "table": d}
+    out = {"horizon": horizon, "refused": False, "dates": len(d), "n_high": int(d["high"].sum()), "table": d}
     s_hi, c_hi, n_hi = pooled_coverage(p, True)
     s_lo, c_lo, _ = pooled_coverage(p, False)
     out.update(s_cov_high=s_hi, c_cov_high=c_hi, rows_high=n_hi, s_cov_calm=s_lo, c_cov_calm=c_lo)
