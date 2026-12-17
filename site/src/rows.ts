@@ -17,3 +17,14 @@ export function accuracyLine(acc: Accuracy, tier: number, horizon: number): stri
   if (rate == null) return `Not enough scored forecasts yet for ${label} items`
   return `Past ${horizon}-day ranges for ${label} items were right ${Math.round(rate * 100)}% of the time (last ${acc.window_dates} days; target 80%)`
 }
+
+const short = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+
+/** The scored dates behind a horizon's column, e.g. "Nov 14 – Dec 13", or null when it is unknown. */
+export function windowLabel(acc: Accuracy, horizon: number): string | null {
+  const w = acc.windows?.[String(horizon)]
+  return w ? `${short(w.start)} – ${short(w.end)}` : null
+}

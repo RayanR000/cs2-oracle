@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { HORIZONS, loadAccuracy, TIER_LABEL, type Accuracy } from '../data'
+import { windowLabel } from '../rows'
 
 const COLORS: Record<number, string> = { 3: '#8fb3ff', 7: '#b8a3f5', 14: '#7fd1c1', 30: '#e8c27a' }
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`)
@@ -47,9 +48,20 @@ export function AccuracyPage() {
               {HORIZONS.map((h) => <td key={h} className="num">{pct(acc.by_tier[String(h)]?.[String(t)])}</td>)}
             </tr>
           ))}
+          <tr className="windows">
+            <td>Scored dates</td>
+            {HORIZONS.map((h) => <td key={h} className="num">{windowLabel(acc, h) ?? '—'}</td>)}
+          </tr>
         </tbody>
       </table>
-      <p className="note">— means not enough scored forecasts yet to give an honest number.</p>
+      <p className="note">
+        — means not enough scored forecasts yet to give an honest number. Each column covers its own most recent
+        scored dates (a longer horizon is scored later), so the columns are not the same weeks.
+      </p>
+      <p className="note">
+        Hit rates fall when the whole market becomes more volatile at once. The ranges are refit nightly on recent
+        results, so the correction lags by about a week. A per-price-group correction went live on 16 Dec 2026.
+      </p>
       <h2>Week by week</h2>
       {series.length === 0 ? (
         <p className="muted">Not enough scored weeks yet.</p>

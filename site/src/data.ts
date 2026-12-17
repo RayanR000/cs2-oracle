@@ -5,6 +5,7 @@ export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<s
 export type WeeklyPoint = { week: string; horizon: number; hit_rate: number }
 export type Accuracy = {
   window_dates: number
+  windows?: Record<string, { start: string; end: string } | null>
   by_tier: Record<string, Record<string, number | null>>
   weekly: WeeklyPoint[]
 }
