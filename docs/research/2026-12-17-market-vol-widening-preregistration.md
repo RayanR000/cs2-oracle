@@ -9,7 +9,7 @@
 On served rows (`lgbm-v3`, base price ≥ $1, 09-07 to 12-13, 600-row weekly-spaced samples), before the #185 tier factor:
 
 - An **item-level** EWMA volatility band, and an item-level fast/slow widening of the served band, did not help (interval-score ratio 1.03-1.13, and ≤ 0.4% effect widen-only).
-- A **market-wide** signal did. The signal is the cross-item median of fast/slow EWMA volatility, divided by its own trailing 60-day median. It sat at about 1.7-1.8 from **2026-11-22 to at least 12-09**.
+- A **market-wide** signal did. The signal is the cross-item median of fast/slow EWMA volatility, divided by its own trailing 60-day median. It sat at about 1.7-1.8 from **2026-11-22 to at least 12-09**. (The exploratory series used every item. The instrument reads prices through `prices_relation` with the universe filter, as the repo requires, and on that series the same dates read about 2.2-2.5. Both sit above the 1.3 threshold and the 1.6 cap, so the scale is identical; the frozen definition is the filtered one.)
 - Scaling the served half-width by `clip(signal, 0.8, 1.6)` moved served coverage in the signal-high bucket (> 1.3) from 72.1% to 83.8% at h=3 and from 71.4% to 85.8% at h=7, at interval-score ratios 1.010 and 1.021. In calm buckets the **two-sided** floor narrowed the band and cost 3-5pp of coverage, so this prereg uses **widen-only**.
 - Served h=7 coverage correlated negatively with the signal across 115-117 dates (Spearman -0.28 h=7, -0.38 h=3).
 - The signal **did not fire** in the 2026-08-01..08-09 collapse (h=7 coverage 10-52%, signal about 0.8). That week predates the Aug-13 fixes and is treated as a pipeline failure, not a market shift. It is a known miss of this signal.
