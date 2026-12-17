@@ -35,7 +35,7 @@ Does the served band, widened by a market-wide volatility signal known at the fo
 
 ## Panel and statistics
 
-- **Window:** the first 20 scoreable forecast dates per horizon on or after **2026-12-18**, chosen as the first date certain to carry the #185 band (merged 2026-12-16 14:43 -0500). Confirm against the forecast build log before freezing; move the start later, never earlier.
+- **Window:** the first 20 scoreable forecast dates per horizon on or after **2026-12-18**, chosen as the first date certain to carry the #185 band. #185 merged 2026-12-16 14:43 -0500, and the Price Forecast run of 2026-12-16 23:21 UTC (run 49930648939, commit `cd67852`, which contains #185) succeeded, so every forecast date from 12-18 on is produced by a build with the tier factor. The start may be moved later, never earlier.
 - **Cohort:** all served rows with base price ≥ $1, `excluded_forecast_date` applied, **no sampling** (the exploratory reads sampled 600 rows per date and horizon).
 - **Basis:** dollars against `actual_price`, the published band as comparator.
 - **Horizons:** h=3 and h=7 primary. h=14 secondary, reported. h=30 not tested.
