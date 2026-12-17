@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { accuracyLine, rangeRows } from './rows'
+import { accuracyLine, rangeRows, windowLabel } from './rows'
 
 test('rangeRows always returns four rows; a missing horizon is null', () => {
   const rows = rangeRows({
@@ -18,4 +18,16 @@ test("accuracyLine shows the rate, or 'not enough' for a null cell", () => {
   )
   expect(accuracyLine(acc, 3, 3)).toBe('Not enough scored forecasts yet for $20–100 items')
   expect(accuracyLine(acc, 2, 30)).toBe('Not enough scored forecasts yet for $5–20 items')
+})
+
+test('windowLabel gives each horizon its own scored dates, or null', () => {
+  const acc = {
+    window_dates: 30,
+    windows: { '3': { start: '2026-11-14', end: '2026-12-13' }, '30': null },
+    by_tier: {},
+    weekly: [],
+  }
+  expect(windowLabel(acc, 3)).toBe('Nov 14 – Dec 13')
+  expect(windowLabel(acc, 30)).toBeNull()
+  expect(windowLabel({ window_dates: 30, by_tier: {}, weekly: [] }, 7)).toBeNull()
 })

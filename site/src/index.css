@@ -38,6 +38,7 @@ h2 { font-size: 1.125rem; font-weight: 600; margin: 32px 0 8px; }
 .ranges td, .ranges th { padding: 12px 4px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
 .ranges th { color: var(--muted); font-size: 0.875rem; }
 .ranges .num { text-align: right; }
+.ranges .windows td { color: var(--muted); font-size: 0.8125rem; }
 .note { margin-top: 20px; color: var(--muted); font-size: 0.9375rem; max-width: 62ch; }
 .chart { margin-top: 16px; height: 280px; }
 footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.8125rem; }
