@@ -163,3 +163,17 @@ def test_cli_exits_1_when_empty(tmp_path, session, capsys):
     _items(session)
     session.commit()
     assert export_site.main(["--out", str(tmp_path / "data")]) == 1
+
+
+def test_accuracy_reports_each_horizons_own_window(session):
+    _items(session)
+    start = dt.date(2026, 11, 1)
+    for k in range(31):  # h=3 runs 31 dates; h=7 stops 5 dates earlier
+        _outcome(session, k, start + dt.timedelta(days=k), 3, 10.0, 10.0)
+    for k in range(26):
+        _outcome(session, 100 + k, start + dt.timedelta(days=k), 7, 10.0, 10.0)
+    session.commit()
+    w = export_site.build_accuracy(_read(), min_rows=1)["windows"]
+    assert w["3"] == {"start": "2026-11-02", "end": "2026-12-01"}  # last 30 of 31 dates
+    assert w["7"] == {"start": "2026-11-01", "end": "2026-11-26"}  # only 26 dates exist
+    assert w["14"] is None and w["30"] is None  # no scored rows

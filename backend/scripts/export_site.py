@@ -85,6 +85,7 @@ def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows
     df = pd.DataFrame(rows, columns=["fd", "h", "px", "lo", "hi", "y"])
     by_tier: dict[str, dict[str, float | None]] = {str(h): {str(k): None for k in TIERS} for h in HORIZONS}
     weekly: list[dict] = []
+    windows: dict[str, dict[str, str] | None] = {str(h): None for h in HORIZONS}
     if not df.empty:
         df["fd"] = [_day(v) for v in df["fd"]]
         df = df[[excluded_forecast_date(v) is None for v in df["fd"]]].copy()
@@ -95,6 +96,7 @@ def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows
                 continue
             recent = sorted(g["fd"].unique())[-window_dates:]
             w = g[g["fd"].isin(recent)]
+            windows[str(int(h))] = {"start": recent[0].isoformat(), "end": recent[-1].isoformat()}
             for k, c in w.groupby("tier"):
                 if str(int(k)) in by_tier[str(int(h))] and len(c) >= min_rows:
                     by_tier[str(int(h))][str(int(k))] = round(float(c["hit"].mean()), 4)
@@ -103,7 +105,7 @@ def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows
             if len(c) >= min_rows:
                 weekly.append({"week": wk.isoformat(), "horizon": int(h), "hit_rate": round(float(c["hit"].mean()), 4)})
         weekly.sort(key=lambda x: (x["week"], x["horizon"]))
-    return {"window_dates": window_dates, "by_tier": by_tier, "weekly": weekly}
+    return {"window_dates": window_dates, "windows": windows, "by_tier": by_tier, "weekly": weekly}
 
 
 def write_site_data(out_dir: Path, read: Callable[[str], list]) -> dict[str, int]:
