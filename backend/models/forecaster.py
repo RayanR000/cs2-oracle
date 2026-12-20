@@ -7517,6 +7517,25 @@ class ItemForecaster:
         tiers = np.array([price_tier(float(p)) for p in np.asarray(price_arr, dtype=float)], dtype=int)
         return lut[tiers]
 
+    # Market-wide volatility widening (docs/research/2026-12-17-market-vol-widening-preregistration.md,
+    # models/vol_widening.py). A class constant, not an env knob, like TIER_FEEDBACK: serving flips it.
+    VOL_WIDENING = False
+
+    def served_vol_widening(self, anchor_date) -> float:
+        """Widen-only band multiplier in [1.0, 1.6] for forecasts anchored at *anchor_date*; 1.0 when off.
+
+        Cached per anchor date (one archive read per predict run, not per horizon)."""
+        if not self.serving_reads or not self.VOL_WIDENING:
+            return 1.0
+        cache = getattr(self, "_vol_widening_cache", None)
+        if cache is None or cache[0] != anchor_date:
+            from models import vol_widening
+
+            scale = vol_widening.served_scale(anchor_date)
+            logger.info(f"Vol widening scale for {anchor_date}: {scale:.3f}")
+            self._vol_widening_cache = cache = (anchor_date, scale)
+        return cache[1]
+
     def _refresh_served_coverage_factor(self) -> None:
         """Live-read the served-coverage factor for every horizon the artifact lacks.
 
@@ -8767,6 +8786,9 @@ class ItemForecaster:
         # Per-tier factor: a per-row multiplier on the same signed offsets (scalar when no tier
         # factors serve), so the band stays one band_signed call.
         row_mult = mult if tier_mult is None else tier_mult
+        # Market-wide vol widening rides the same per-row multiplier, so it is recorded in
+        # band_multiplier and divided back out by the feedback refit (which scores the base band).
+        row_mult = row_mult * self.served_vol_widening(ctx.anchor_date)
         low_ret_arr, high_ret_arr = conformal.band_signed(
             mid_ret_arr,
             ctx.sigma_arr,
