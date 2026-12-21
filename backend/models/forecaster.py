@@ -2257,7 +2257,8 @@ class ItemForecaster:
         ``rows_sql`` yields ``item_id, date, price, volume, source`` with no
         NULL/NaN price. The pandas method stays the reference -- the DB path and
         the voting tests use it, and `tests/test_sql_voting.py` holds the two
-        equal on every branch. Rules, in its order: drop bids, trailing-window
+        equal on every branch. Rules, in its order: drop ballots frozen for
+        STALE_RUN_DAYS observations (`drop_stale_ballots`); drop bids, trailing-window
         means and Steam spot; stand ``aggregator_sync`` down where
         >=MIN_ASKS_TO_DROP_SYNC other sources vote (NULL is one bucket); then
         median, with sources >2 population-std from it masked out when a group
@@ -2270,12 +2271,49 @@ class ItemForecaster:
 
         excluded = _in_list(BID_SOURCES | TRAILING_WINDOW_SOURCES | STEAM_SPOT_SOURCES)
         cond = _in_list(CONDITIONAL_STEAM_SOURCES)
+        # Stale-ballot guard, as `drop_stale_ballots`: per (item, source) the
+        # run of consecutive observations whose single price repeats the
+        # previous observation's single price. `rows_sql` appears exactly once
+        # because the training read binds a `?` inside it.
+        run_days = stale_run_days_setting()
+        if run_days > 0:
+            stale_ctes = f"""
+            raw AS (SELECT * FROM ({rows_sql}) r0),
+            sday AS (
+                SELECT item_id, source, date, min(price) AS mn, max(price) AS mx,
+                       COUNT(DISTINCT price) AS nd
+                FROM raw WHERE source IS NOT NULL GROUP BY item_id, source, date
+            ),
+            sflag AS (
+                SELECT *, COALESCE(nd = 1 AND lag(nd) OVER w = 1 AND mn = lag(mx) OVER w, false) AS unchanged
+                FROM sday WINDOW w AS (PARTITION BY item_id, source ORDER BY date)
+            ),
+            sgrp AS (
+                SELECT *, SUM(CASE WHEN unchanged THEN 0 ELSE 1 END) OVER (
+                    PARTITION BY item_id, source ORDER BY date ROWS UNBOUNDED PRECEDING) AS grp
+                FROM sflag
+            ),
+            srun AS (
+                SELECT item_id, source, date,
+                       row_number() OVER (PARTITION BY item_id, source, grp ORDER BY date) AS run
+                FROM sgrp
+            ),
+            live AS (
+                SELECT raw.* FROM raw LEFT JOIN srun
+                  ON raw.item_id = srun.item_id AND raw.source = srun.source AND raw.date = srun.date
+                WHERE srun.run IS NULL OR srun.run < {run_days}
+            ),"""
+            src_from = "live"
+        else:
+            stale_ctes = ""
+            src_from = f"({rows_sql})"
         return f"""
-            WITH src AS (
+            WITH {stale_ctes}
+            src AS (
                 SELECT item_id, date, price,
                        CASE WHEN isnan(volume) THEN NULL ELSE volume END AS volume,
                        source, COALESCE(source IN ({cond}), false) AS is_cond
-                FROM ({rows_sql}) r
+                FROM {src_from} r
                 WHERE source IS NULL OR source NOT IN ({excluded})
             ),
             n_other AS (

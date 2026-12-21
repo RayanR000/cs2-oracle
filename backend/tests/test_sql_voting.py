@@ -173,3 +173,77 @@ def test_chunked_archive_read_keeps_source_set_categorical(tmp_path, monkeypatch
 
     assert isinstance(out["source_set"].dtype, pd.CategoricalDtype)
     assert set(out["source_set"].astype(str)) == set(ASKS)
+
+
+def _frozen_rows(seed: int, n_items: int = 12, n_days: int = 40) -> pd.DataFrame:
+    """Live asks plus one frozen ballot per item, with resets, gaps and same-day duplicates.
+
+    The frozen ballot runs past STALE_RUN_DAYS, so both paths must drop it from
+    the same observation; a frozen `aggregator_sync` exercises the guard ahead of
+    the conditional stand-down.
+    """
+    rng = np.random.default_rng(seed)
+    frozen_pool = ["aggregator_youpin", "aggregator_csfloat", "aggregator_steam_17mafo"] + sorted(CONDITIONAL_STEAM_SOURCES)
+    rows = []
+    for i in range(n_items):
+        item = f"item-{i}"
+        base = float(rng.uniform(1, 300))
+        frozen_src = frozen_pool[i % len(frozen_pool)]
+        frozen_price = base * float(rng.normal(1, 0.05))
+        for d in range(n_days):
+            day = (pd.Timestamp("2026-10-01") + pd.Timedelta(days=d)).date()
+            for src in ["aggregator_buff163", "aggregator_skinport"]:
+                if rng.random() < 0.9:
+                    rows.append((item, day, base * float(rng.normal(1, 0.03)), 1.0, src))
+            if rng.random() < 0.1:
+                continue  # gap in the frozen feed: must not reset its run
+            if rng.random() < 0.05:
+                frozen_price *= 1.02  # an unfreeze: resets the run
+            rows.append((item, day, frozen_price, np.nan, frozen_src))
+            if rng.random() < 0.05:
+                rows.append((item, day, frozen_price * 1.1, 1.0, frozen_src))  # two-valued day
+    return pd.DataFrame(rows, columns=["item_id", "date", "price", "volume", "source"])
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_sql_vote_matches_pandas_with_frozen_sources(seed, monkeypatch):
+    monkeypatch.delenv("STALE_RUN_DAYS", raising=False)
+    df = _frozen_rows(seed)
+    expected = _canon(ItemForecaster._apply_multi_source_voting(df.copy()))
+    actual = _canon(_sql_vote(df))
+    pd.testing.assert_frame_equal(actual[["item_id", "date"]], expected[["item_id", "date"]], check_dtype=False)
+    np.testing.assert_array_equal(actual["n_ask_sources"].to_numpy(), expected["n_ask_sources"].to_numpy())
+    np.testing.assert_allclose(actual["price"], expected["price"], rtol=1e-12)
+    # the guard must actually have fired, or this test proves nothing
+    unguarded = _canon(_sql_vote_with_env(df, monkeypatch, "0"))
+    assert unguarded["n_ask_sources"].sum() > actual["n_ask_sources"].sum()
+
+
+def _sql_vote_with_env(df, monkeypatch, value):
+    monkeypatch.setenv("STALE_RUN_DAYS", value)
+    try:
+        return _sql_vote(df)
+    finally:
+        monkeypatch.delenv("STALE_RUN_DAYS", raising=False)
+
+
+def test_sql_stale_guard_boundary_cases(monkeypatch):
+    monkeypatch.delenv("STALE_RUN_DAYS", raising=False)
+    d = lambda k: (pd.Timestamp("2026-10-01") + pd.Timedelta(days=k - 1)).date()  # noqa: E731
+    rows = []
+    # reset at day 5, gap days 13-19, two-valued day 25
+    for k in list(range(1, 13)) + list(range(20, 31)):
+        price = 100.0 if k < 5 else 101.0
+        rows.append(("x", d(k), price, 1.0, "aggregator_youpin"))
+        rows.append(("x", d(k), 50.0 + k, 1.0, "aggregator_buff163"))
+        rows.append(("x", d(k), 51.0 + k, 1.0, "aggregator_skinport"))
+    rows.append(("x", d(25), 140.0, 1.0, "aggregator_youpin"))
+    df = pd.DataFrame(rows, columns=["item_id", "date", "price", "volume", "source"])
+    expected = _canon(ItemForecaster._apply_multi_source_voting(df.copy()))
+    actual = _canon(_sql_vote(df))
+    pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+    youpin_days = actual.loc[actual["n_ask_sources"] == 3, "date"].map(lambda x: (x - d(1)).days + 1).tolist()
+    # run from day 5 counts observations 5..12 then 20.. : day 12 is the 8th -> drops,
+    # day 25 is two-valued (votes, both rows), day 26 restarts
+    assert 11 in youpin_days and 12 not in youpin_days and 20 not in youpin_days
+    assert 25 in youpin_days and 26 in youpin_days and 30 in youpin_days
