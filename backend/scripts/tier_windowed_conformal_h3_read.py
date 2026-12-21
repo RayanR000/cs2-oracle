@@ -5,6 +5,7 @@ Read the prereg first. One run on the first 20 scoreable h=3 dates >= 2026-12-18
 
     venv/bin/python -m scripts.tier_windowed_conformal_h3_read --data-repo ../../cs2-oracle-data
 """
+
 from __future__ import annotations
 
 import argparse
@@ -23,16 +24,26 @@ TIERS = ("T1", "T2", "T3", "T4")
 def load(repo: str, ref: str) -> pd.DataFrame:
     frames = []
     for m in WARMUP_MONTHS:
-        raw = subprocess.run(["git", "show", f"{ref}:price-archive/ops/forecast_outcomes/{m}.parquet"],
-                             cwd=repo, capture_output=True, check=True).stdout
+        raw = subprocess.run(
+            ["git", "show", f"{ref}:price-archive/ops/forecast_outcomes/{m}.parquet"],
+            cwd=repo,
+            capture_output=True,
+            check=True,
+        ).stdout
         frames.append(pd.read_parquet(io.BytesIO(raw)))
     df = pd.concat(frames)
-    df = df[(df.horizon_days == 3) & df.in_interval.notna() & (df.current_price >= 1)
-            & (df.predicted_price_high > df.predicted_price_low)].copy()
+    df = df[
+        (df.horizon_days == 3)
+        & df.in_interval.notna()
+        & (df.current_price >= 1)
+        & (df.predicted_price_high > df.predicted_price_low)
+    ].copy()
     df["fd"] = pd.to_datetime(df.forecast_date)
     df["td"] = pd.to_datetime(df.target_date)
     df["tier"] = pd.cut(df.current_price, [1, 5, 20, 100, 1e12], right=False, labels=TIERS)
-    df["s"] = (df.actual_price - df.predicted_price_mid).abs() / ((df.predicted_price_high - df.predicted_price_low) / 2)
+    df["s"] = (df.actual_price - df.predicted_price_mid).abs() / (
+        (df.predicted_price_high - df.predicted_price_low) / 2
+    )
     return df
 
 
@@ -70,7 +81,9 @@ def main() -> int:
     print(f"window {dates[0].date()}..{dates[-1].date()}  dates={len(dates)}")
     for k in TIERS:
         x = t[t.tier == k]
-        print(f"{k}: n={int(x.n.sum())} served={x.srv.sum()/x.n.sum()*100:.1f}% cand={x.cand.sum()/x.n.sum()*100:.1f}% median_m={x.m.median():.2f}")
+        print(
+            f"{k}: n={int(x.n.sum())} served={x.srv.sum() / x.n.sum() * 100:.1f}% cand={x.cand.sum() / x.n.sum() * 100:.1f}% median_m={x.m.median():.2f}"
+        )
     gs, gc = gap(t, "srv"), gap(t, "cand")
     rng = np.random.default_rng(1)
     by = {d: t[t.fd == d] for d in dates}
@@ -84,9 +97,8 @@ def main() -> int:
         diffs.append(gap(b, "srv") - gap(b, "cand"))
     lo, hi = np.percentile(diffs, [5, 95])
     cov = {k: t[t.tier == k].cand.sum() / t[t.tier == k].n.sum() * 100 for k in TIERS}
-    ok = (gs - gc >= 1.5 and lo > 0 and min(cov.values()) >= 70
-          and all(t[t.tier == k].m.median() <= 1.5 for k in TIERS))
-    print(f"mean|gap| served={gs:.1f} cand={gc:.1f} diff={gs-gc:.1f} 90%CI [{lo:.1f},{hi:.1f}]")
+    ok = gs - gc >= 1.5 and lo > 0 and min(cov.values()) >= 70 and all(t[t.tier == k].m.median() <= 1.5 for k in TIERS)
+    print(f"mean|gap| served={gs:.1f} cand={gc:.1f} diff={gs - gc:.1f} 90%CI [{lo:.1f},{hi:.1f}]")
     print("VERDICT:", "PASS" if ok else "NOT PASS")
     return 0
 
