@@ -83,12 +83,12 @@ CONTEXT_KEYS = ("tier", "measured_coverage_14d", "coverage_n", "vol_ratio", "vol
 _LOOKBACK_DAYS = 120  # 14 + 56 resolved dates, with slack for non-consecutive calendars
 
 
-def _empty_outcomes() -> pd.DataFrame:
-    return pd.DataFrame({c: pd.Series(dtype="object") for c in [*OUTCOME_COLUMNS, "tier"]})
+def load_outcomes(read=None) -> pd.DataFrame | None:
+    """Recent resolved outcomes (>= $1) with a `tier` column, minus the dates the scored panel excludes.
 
-
-def load_outcomes(read=None) -> pd.DataFrame:
-    """Recent resolved outcomes (>= $1) with a `tier` column. Any failure -> empty frame + warning."""
+    Returns None on any failure (warning logged) so the caller can skip annotation entirely: a failed load
+    must not be written as NULL context over a same-day run that already stored real values.
+    """
     try:
         if read is None:
             from db import ops_store
@@ -102,11 +102,14 @@ def load_outcomes(read=None) -> pd.DataFrame:
         df = pd.DataFrame([tuple(r) for r in rows], columns=OUTCOME_COLUMNS)
         df["forecast_date"] = pd.to_datetime(df["forecast_date"])
         df["target_date"] = pd.to_datetime(df["target_date"])
+        from backtest.scoring import excluded_forecast_date
+
+        df = df[[excluded_forecast_date(d) is None for d in df["forecast_date"].dt.date]].copy()
         df["tier"] = df["current_price"].map(tier_of)
         return df
     except Exception as exc:  # disclosure only: never fail the forecast run
-        logger.warning("forecast_context: could not load outcomes (%s); context columns left NULL", exc)
-        return _empty_outcomes()
+        logger.warning("forecast_context: could not load outcomes (%s); annotation skipped", exc)
+        return None
 
 
 def annotate_rows(rows: list[dict], outcomes: pd.DataFrame) -> list[dict]:

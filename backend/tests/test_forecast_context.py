@@ -164,17 +164,10 @@ def test_annotate_sub_dollar_row_is_all_null():
 
 
 def test_annotate_empty_outcomes_all_null():
-    out = annotate_rows([_row()], load_outcomes(lambda sql: (_ for _ in ()).throw(RuntimeError("x"))))
+    out = annotate_rows([_row()], load_outcomes(lambda sql: []))
     assert set(CONTEXT_KEYS) <= set(out[0])
     assert out[0]["tier"] == "T2"
     assert out[0]["measured_coverage_14d"] is None
-
-
-def test_load_outcomes_failure_returns_empty():
-    def boom(sql):
-        raise RuntimeError("no table")
-
-    assert load_outcomes(boom).empty
 
 
 def test_load_outcomes_builds_tier_column():
@@ -187,3 +180,22 @@ def test_annotate_never_raises_on_bad_row():
     out = annotate_rows([{"item_id": 1, "forecast_date": FD, "horizon_days": 3}, _row()], _outcomes())
     assert out[0]["tier"] is None
     assert out[1]["tier"] == "T2"
+
+
+def test_load_outcomes_drops_excluded_forecast_dates():
+    """Frozen-quote dates the scored panel excludes must not enter the disclosed coverage."""
+    rows = [
+        _Row(date(2026, 7, 19), pd.Timestamp("2026-07-22"), 3, 10.0, 10.5, 1),  # excluded by backtest.scoring
+        _Row(date(2026, 12, 10), pd.Timestamp("2026-12-13"), 3, 10.0, 10.5, 1),
+    ]
+    df = load_outcomes(lambda sql: rows)
+    assert [d.date() for d in df["forecast_date"]] == [date(2026, 12, 10)]
+
+
+def test_load_outcomes_failure_returns_none():
+    """A failed load is distinguishable from 'no history', so the caller can skip annotation."""
+
+    def boom(sql):
+        raise RuntimeError("no table")
+
+    assert load_outcomes(boom) is None

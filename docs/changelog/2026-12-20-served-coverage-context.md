@@ -35,3 +35,16 @@ These use only outcomes resolved before 12-18, so they do not yet include the tw
 Measured coverage lags by the horizon (outcomes resolve h days later). The flag says volatility rose, not that a
 particular band is wrong. Not a substitute for the forward test due ~2027-01-09
 (`docs/research/2026-12-20-tier-windowed-conformal-h3-forward-preregistration.md`).
+
+## Review fixes (independent review, same day)
+- Outcomes now drop the dates `backtest/scoring.py::EXCLUDED_FORECAST_DATES` excludes, so the disclosed coverage is on the
+  scored cohort.
+- A failed outcome load now skips annotation (rows are written without the five keys) instead of writing NULLs. A same-day
+  redispatch therefore keeps the context its first run stored. Tests: `test_load_outcomes_drops_excluded_forecast_dates`,
+  `test_load_outcomes_failure_returns_none`, `test_failed_load_on_redispatch_keeps_earlier_context` (all RED before the fix).
+
+## Deferred minors
+- The 120-day lookback is anchored on the table's latest forecast date, not the row's, so a `FORECAST_DATE_OVERRIDE` far in the past gets short/NULL context.
+- The single-file mirror (`db/parquet.py`) may infer `coverage_n` as DOUBLE and `vol_flag` as INTEGER when early batches are all NULL. No error, no
+  row loss; the partitions cast to the SPECS types and nothing reads those mirror columns.
+- `vol_ratio` is on the served quote (`current_price`), not the resolver's `base_price`; consistent internally, not the scoring basis.

@@ -350,7 +350,11 @@ def _write_forecasts(results, model_version, slug_to_id, today, model_config=Non
         try:
             import forecast_context
 
-            forecast_context.annotate_rows(forecast_rows, forecast_context.load_outcomes())
+            outcomes = forecast_context.load_outcomes()
+            if outcomes is None:
+                logger.warning("  forecast_context: outcomes unavailable; rows written without context columns")
+            else:
+                forecast_context.annotate_rows(forecast_rows, outcomes)
         except Exception as exc:
             logger.warning(f"  forecast_context annotation skipped: {exc}")
         # The single-file mirror carries the slug as well as the surrogate id: the price archive

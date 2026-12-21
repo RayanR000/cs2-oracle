@@ -130,3 +130,17 @@ def test_mirror_accepts_null_day_then_populated_day(allow_closed_writes):
     df = parquet.read_table("item_forecasts")
     assert len(df) == 2
     assert df["coverage_n"].notna().sum() == 1
+
+
+def test_failed_load_on_redispatch_keeps_earlier_context(allow_closed_writes):
+    """A same-day redispatch whose outcome load fails must not blank context the first run wrote."""
+    with patch("forecast_context.load_outcomes", return_value=_synthetic_outcomes()):
+        _write(_result(dict(FCAST)))
+    (first,) = _stored()
+    assert first.coverage_n == 14 * 30
+    with patch("forecast_context.load_outcomes", return_value=None):
+        _write(_result(dict(FCAST)))
+    (again,) = _stored()
+    assert again.coverage_n == first.coverage_n
+    assert again.measured_coverage_14d == first.measured_coverage_14d
+    assert again.tier == "T2"
