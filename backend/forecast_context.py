@@ -54,7 +54,8 @@ def compute_context(outcomes: pd.DataFrame, forecast_date: date, horizon: int, t
     o = o[(o["current_price"] > 0) & (o["actual_price"] > 0)]
     if o.empty:
         return empty
-    o = o[o["current_price"].map(tier_of) == tier]
+    tiers = o["tier"] if "tier" in o.columns else o["current_price"].map(tier_of)
+    o = o[tiers == tier]
     if o.empty:
         return empty
     dates = sorted(o["forecast_date"].unique())
@@ -76,3 +77,60 @@ def compute_context(outcomes: pd.DataFrame, forecast_date: date, horizon: int, t
             ratio = cur / base
             flag = bool(ratio >= VOL_FLAG_RATIO)
     return Context(tier, cov, n, ratio, flag)
+
+
+CONTEXT_KEYS = ("tier", "measured_coverage_14d", "coverage_n", "vol_ratio", "vol_flag")
+_LOOKBACK_DAYS = 120  # 14 + 56 resolved dates, with slack for non-consecutive calendars
+
+
+def _empty_outcomes() -> pd.DataFrame:
+    return pd.DataFrame({c: pd.Series(dtype="object") for c in [*OUTCOME_COLUMNS, "tier"]})
+
+
+def load_outcomes(read=None) -> pd.DataFrame:
+    """Recent resolved outcomes (>= $1) with a `tier` column. Any failure -> empty frame + warning."""
+    try:
+        if read is None:
+            from db import ops_store
+
+            read = ops_store.reader(("forecast_outcomes",))
+        rows = read(
+            "SELECT forecast_date, target_date, horizon_days, current_price, actual_price, in_interval "
+            "FROM forecast_outcomes WHERE in_interval IS NOT NULL AND current_price >= 1 "
+            f"AND forecast_date >= (SELECT max(forecast_date) FROM forecast_outcomes) - INTERVAL {_LOOKBACK_DAYS} DAY"
+        )
+        df = pd.DataFrame([tuple(r) for r in rows], columns=OUTCOME_COLUMNS)
+        df["forecast_date"] = pd.to_datetime(df["forecast_date"])
+        df["target_date"] = pd.to_datetime(df["target_date"])
+        df["tier"] = df["current_price"].map(tier_of)
+        return df
+    except Exception as exc:  # disclosure only: never fail the forecast run
+        logger.warning("forecast_context: could not load outcomes (%s); context columns left NULL", exc)
+        return _empty_outcomes()
+
+
+def annotate_rows(rows: list[dict], outcomes: pd.DataFrame) -> list[dict]:
+    """Set the five context keys on each forecast row in place. Never raises; failures leave NULLs."""
+    cache: dict[tuple, Context] = {}
+    failed = 0
+    for r in rows:
+        for k in CONTEXT_KEYS:
+            r[k] = None
+        try:
+            tier = tier_of(r.get("current_price"))
+            if tier is None:
+                continue
+            fd = r["forecast_date"]
+            key = (fd, int(r["horizon_days"]), tier)
+            if key not in cache:
+                cache[key] = compute_context(outcomes, fd, int(r["horizon_days"]), tier)
+            c = cache[key]
+            r.update(
+                tier=c.tier, measured_coverage_14d=c.measured_coverage_14d, coverage_n=c.coverage_n,
+                vol_ratio=c.vol_ratio, vol_flag=c.vol_flag,
+            )
+        except Exception:  # noqa: BLE001
+            failed += 1
+    if failed:
+        logger.warning("forecast_context: %d forecast rows could not be annotated", failed)
+    return rows

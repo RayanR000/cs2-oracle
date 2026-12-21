@@ -101,3 +101,53 @@ def test_bad_rows_ignored():
     ref = compute_context(o, FD, 3, "T2")
     assert c.coverage_n == ref.coverage_n
     assert not np.isnan(c.measured_coverage_14d)
+
+
+# ---- Task 2: load + annotate ----
+from collections import namedtuple
+
+from forecast_context import CONTEXT_KEYS, annotate_rows, load_outcomes
+
+_Row = namedtuple("Row", ["forecast_date", "target_date", "horizon_days", "current_price", "actual_price", "in_interval"])
+
+
+def _row(price=10.0, h=3):
+    return {"item_id": 1, "forecast_date": FD, "horizon_days": h, "current_price": price}
+
+
+def test_annotate_sets_all_five_keys():
+    out = annotate_rows([_row()], _outcomes().assign(tier="T2"))
+    assert set(CONTEXT_KEYS) <= set(out[0])
+    assert out[0]["tier"] == "T2"
+    assert out[0]["measured_coverage_14d"] == pytest.approx(70.0, abs=2.0)
+
+
+def test_annotate_sub_dollar_row_is_all_null():
+    out = annotate_rows([_row(price=0.5)], _outcomes())
+    assert all(out[0][k] is None for k in CONTEXT_KEYS)
+
+
+def test_annotate_empty_outcomes_all_null():
+    out = annotate_rows([_row()], load_outcomes(lambda sql: (_ for _ in ()).throw(RuntimeError("x"))))
+    assert set(CONTEXT_KEYS) <= set(out[0])
+    assert out[0]["tier"] == "T2"
+    assert out[0]["measured_coverage_14d"] is None
+
+
+def test_load_outcomes_failure_returns_empty():
+    def boom(sql):
+        raise RuntimeError("no table")
+
+    assert load_outcomes(boom).empty
+
+
+def test_load_outcomes_builds_tier_column():
+    rows = [_Row(FD - timedelta(days=5), FD - timedelta(days=2), 3, 50.0, 51.0, 1)]
+    df = load_outcomes(lambda sql: rows)
+    assert list(df["tier"]) == ["T3"]
+
+
+def test_annotate_never_raises_on_bad_row():
+    out = annotate_rows([{"item_id": 1, "forecast_date": FD, "horizon_days": 3}, _row()], _outcomes())
+    assert out[0]["tier"] is None
+    assert out[1]["tier"] == "T2"
