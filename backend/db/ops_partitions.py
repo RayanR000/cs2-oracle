@@ -93,6 +93,12 @@ SPECS: dict[str, Spec] = {
             "model_config": "VARCHAR",
             "item_slug": "VARCHAR",
             "pg_deleted": "BOOLEAN",
+            # Served-coverage disclosure (forecast_context.py). Read-only: the predict path never reads these.
+            "tier": "VARCHAR",
+            "measured_coverage_14d": "DOUBLE",
+            "coverage_n": "BIGINT",
+            "vol_ratio": "DOUBLE",
+            "vol_flag": "BOOLEAN",
         },
         "forecast_date",
     ),
