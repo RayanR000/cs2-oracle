@@ -65,7 +65,7 @@ def compute_context(outcomes: pd.DataFrame, forecast_date: date, horizon: int, t
     cov = n = None
     if len(recent) >= COVERAGE_MIN_DATES and len(rec) >= COVERAGE_MIN_ROWS:
         cov = float(rec["in_interval"].astype(float).mean() * 100.0)
-        n = int(len(rec))
+        n = len(rec)
 
     ratio = flag = None
     base_dates = dates[-(COVERAGE_WINDOW_DATES + VOL_BASE_DATES) : -COVERAGE_WINDOW_DATES]
@@ -126,10 +126,13 @@ def annotate_rows(rows: list[dict], outcomes: pd.DataFrame) -> list[dict]:
                 cache[key] = compute_context(outcomes, fd, int(r["horizon_days"]), tier)
             c = cache[key]
             r.update(
-                tier=c.tier, measured_coverage_14d=c.measured_coverage_14d, coverage_n=c.coverage_n,
-                vol_ratio=c.vol_ratio, vol_flag=c.vol_flag,
+                tier=c.tier,
+                measured_coverage_14d=c.measured_coverage_14d,
+                coverage_n=c.coverage_n,
+                vol_ratio=c.vol_ratio,
+                vol_flag=c.vol_flag,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             failed += 1
     if failed:
         logger.warning("forecast_context: %d forecast rows could not be annotated", failed)

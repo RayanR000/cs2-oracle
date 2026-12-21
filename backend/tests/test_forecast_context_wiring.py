@@ -22,8 +22,16 @@ def _synthetic_outcomes():
     for i in range(20):
         d = TODAY - timedelta(days=3 + i)
         for j in range(30):
-            recs.append(dict(forecast_date=pd.Timestamp(d), target_date=pd.Timestamp(d) + pd.Timedelta(days=3),
-                             horizon_days=7, current_price=10.0, actual_price=10.2, in_interval=1 if j < 21 else 0))
+            recs.append(
+                dict(
+                    forecast_date=pd.Timestamp(d),
+                    target_date=pd.Timestamp(d) + pd.Timedelta(days=3),
+                    horizon_days=7,
+                    current_price=10.0,
+                    actual_price=10.2,
+                    in_interval=1 if j < 21 else 0,
+                )
+            )
     df = pd.DataFrame(recs)
     df["tier"] = "T2"
     return df
@@ -73,9 +81,7 @@ def test_old_partition_rows_read_back_null_for_new_columns(allow_closed_writes):
 
     con = duckdb.connect()
     drop = ", ".join(CONTEXT_KEYS)
-    con.execute(
-        f"COPY (SELECT * EXCLUDE ({drop}) FROM read_parquet('{path}')) TO '{path}.old' (FORMAT PARQUET)"
-    )
+    con.execute(f"COPY (SELECT * EXCLUDE ({drop}) FROM read_parquet('{path}')) TO '{path}.old' (FORMAT PARQUET)")
     Path(f"{path}.old").replace(path)
     (row,) = _stored()
     assert row.tier is None and row.coverage_n is None

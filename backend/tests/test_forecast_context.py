@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
+from collections import namedtuple
 from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
-from forecast_context import compute_context, tier_of
+from forecast_context import CONTEXT_KEYS, annotate_rows, compute_context, load_outcomes, tier_of
 
 FD = date(2026, 12, 20)
 
@@ -22,8 +23,14 @@ def _outcomes(n_dates=20, rows_per_date=30, hit_rate=0.7, move=0.02, price=10.0,
         for j in range(rows_per_date):
             hit = 1 if (j / rows_per_date) < hit_rate else 0
             recs.append(
-                dict(forecast_date=d, target_date=pd.Timestamp(d) + pd.Timedelta(days=3), horizon_days=horizon,
-                     current_price=price, actual_price=price * math.exp(mv), in_interval=hit)
+                dict(
+                    forecast_date=d,
+                    target_date=pd.Timestamp(d) + pd.Timedelta(days=3),
+                    horizon_days=horizon,
+                    current_price=price,
+                    actual_price=price * math.exp(mv),
+                    in_interval=hit,
+                )
             )
     return pd.DataFrame(recs)
 
@@ -50,8 +57,19 @@ def test_coverage_pooled_last_14_dates():
 def test_no_lookahead():
     o = _outcomes()
     base = compute_context(o, FD, 3, "T2")
-    extra = pd.DataFrame([dict(forecast_date=FD - timedelta(days=1), target_date=pd.Timestamp(FD),
-                               horizon_days=3, current_price=10.0, actual_price=1.0, in_interval=0)] * 500)
+    extra = pd.DataFrame(
+        [
+            dict(
+                forecast_date=FD - timedelta(days=1),
+                target_date=pd.Timestamp(FD),
+                horizon_days=3,
+                current_price=10.0,
+                actual_price=1.0,
+                in_interval=0,
+            )
+        ]
+        * 500
+    )
     c = compute_context(pd.concat([o, extra], ignore_index=True), FD, 3, "T2")
     assert c.measured_coverage_14d == base.measured_coverage_14d
     assert c.coverage_n == base.coverage_n
@@ -89,14 +107,34 @@ def test_zero_baseline_gives_null_flag():
 
 def test_bad_rows_ignored():
     o = _outcomes()
-    bad = pd.DataFrame([
-        dict(forecast_date=FD - timedelta(days=4), target_date=pd.Timestamp(FD - timedelta(days=1)), horizon_days=3,
-             current_price=10.0, actual_price=10.0, in_interval=None),
-        dict(forecast_date=FD - timedelta(days=4), target_date=pd.Timestamp(FD - timedelta(days=1)), horizon_days=3,
-             current_price=10.0, actual_price=0.0, in_interval=1),
-        dict(forecast_date=FD - timedelta(days=4), target_date=pd.Timestamp(FD - timedelta(days=1)), horizon_days=3,
-             current_price=0.0, actual_price=5.0, in_interval=1),
-    ])
+    bad = pd.DataFrame(
+        [
+            dict(
+                forecast_date=FD - timedelta(days=4),
+                target_date=pd.Timestamp(FD - timedelta(days=1)),
+                horizon_days=3,
+                current_price=10.0,
+                actual_price=10.0,
+                in_interval=None,
+            ),
+            dict(
+                forecast_date=FD - timedelta(days=4),
+                target_date=pd.Timestamp(FD - timedelta(days=1)),
+                horizon_days=3,
+                current_price=10.0,
+                actual_price=0.0,
+                in_interval=1,
+            ),
+            dict(
+                forecast_date=FD - timedelta(days=4),
+                target_date=pd.Timestamp(FD - timedelta(days=1)),
+                horizon_days=3,
+                current_price=0.0,
+                actual_price=5.0,
+                in_interval=1,
+            ),
+        ]
+    )
     c = compute_context(pd.concat([o, bad], ignore_index=True), FD, 3, "T2")
     ref = compute_context(o, FD, 3, "T2")
     assert c.coverage_n == ref.coverage_n
@@ -104,11 +142,9 @@ def test_bad_rows_ignored():
 
 
 # ---- Task 2: load + annotate ----
-from collections import namedtuple
-
-from forecast_context import CONTEXT_KEYS, annotate_rows, load_outcomes
-
-_Row = namedtuple("Row", ["forecast_date", "target_date", "horizon_days", "current_price", "actual_price", "in_interval"])
+_Row = namedtuple(
+    "Row", ["forecast_date", "target_date", "horizon_days", "current_price", "actual_price", "in_interval"]
+)
 
 
 def _row(price=10.0, h=3):

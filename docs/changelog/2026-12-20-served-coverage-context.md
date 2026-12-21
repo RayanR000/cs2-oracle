@@ -33,5 +33,5 @@ These use only outcomes resolved before 12-18, so they do not yet include the tw
 
 ## Known limits
 Measured coverage lags by the horizon (outcomes resolve h days later). The flag says volatility rose, not that a
-particular band is wrong. Not a substitute for the forward test due ~2026-01-09
+particular band is wrong. Not a substitute for the forward test due ~2027-01-09
 (`docs/research/2026-12-20-tier-windowed-conformal-h3-forward-preregistration.md`).
