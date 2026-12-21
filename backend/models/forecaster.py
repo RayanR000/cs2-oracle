@@ -45,6 +45,8 @@ from models.item_parser import (
     STEAM_SPOT_SOURCES,
     TRAILING_WINDOW_SOURCES,
     archive_universe_sql_filter,
+    drop_stale_ballots,
+    stale_run_days_setting,
     parse_item_name,
     phantom_slug_sql_filter,
     phase_collapsed_sql_filter,
@@ -2127,6 +2129,10 @@ class ItemForecaster:
         # basis feature's spot leg only.
         excluded = BID_SOURCES | TRAILING_WINDOW_SOURCES | STEAM_SPOT_SOURCES
         df = df[~df["source"].isin(excluded)]
+        # Frozen feeds stop voting before anything counts sources: a quote
+        # unchanged for STALE_RUN_DAYS observations is not an observation.
+        # docs/specs/2026-12-21-stale-source-guard-design.md
+        df = drop_stale_ballots(df, stale_run_days_setting())
 
         # CONDITIONAL stand-down for `aggregator_sync`. It is `last_24h`
         # degrading to the trailing means on the illiquid items, and measured

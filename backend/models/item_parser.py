@@ -23,6 +23,7 @@ Examples:
     Charm | Gritty
 """
 
+import os
 import re
 from typing import Any
 
@@ -120,6 +121,59 @@ CONDITIONAL_STEAM_SOURCES = frozenset({"aggregator_sync"})
 # 2, not 1: against a single other ask there is no consensus to defer to, and
 # dropping would leave one unchecked quote with no outlier mask.
 MIN_ASKS_TO_DROP_SYNC = 2
+
+# A ballot whose quote for an item has been identical for this many consecutive
+# observations of that source stops voting from that observation on. Frozen
+# feeds kept voting for months: `aggregator_youpin`'s upstream file was last
+# modified 2026-09-02 and it still voted in ~69% of item-days; `aggregator_sync`
+# was unchanged ~07-20..11-16. Live venues sit on an 8+ run ~2% of item-days.
+# Fixed before any coverage was computed (docs/specs/2026-12-21-stale-source-
+# guard-design.md). Observations, not calendar days: a gap does not reset it.
+STALE_RUN_DAYS = 8
+
+
+def stale_run_days_setting() -> int:
+    """The live run length; env ``STALE_RUN_DAYS`` overrides it, ``0`` disables.
+
+    The override exists for the acceptance replay's control arm.
+    """
+    return int(os.environ.get("STALE_RUN_DAYS", STALE_RUN_DAYS))
+
+
+def drop_stale_ballots(df, run_days: int):
+    """Drop rows whose (item, source) quote has sat unchanged for ``run_days``.
+
+    ``df`` has ``item_id, date, price, source``. Per (item, source, date) the
+    day is *unchanged* when it has exactly one distinct price equal to the
+    previous observed day's single price; the run is the count of consecutive
+    unchanged days + 1, and every row on a day with run >= ``run_days`` goes.
+    ``source IS NULL`` (the pre-2026 single series) is exempt. Held equal to
+    the SQL path in ``ItemForecaster._multi_source_voting_sql``.
+    """
+    if run_days <= 0 or df.empty or "source" not in df.columns:
+        return df
+    has_src = df["source"].notna()
+    if not has_src.any():
+        return df
+    days = (
+        df.loc[has_src]
+        .groupby(["item_id", "source", "date"], observed=True)["price"]
+        .agg(["min", "max", "nunique"])
+        .reset_index()
+        .sort_values(["item_id", "source", "date"])
+    )
+    g = days.groupby(["item_id", "source"], observed=True, sort=False)
+    prev_single = g["nunique"].shift(1).eq(1)
+    unchanged = days["nunique"].eq(1) & prev_single & days["min"].eq(g["max"].shift(1))
+    grp = (~unchanged).astype("int64").groupby([days["item_id"], days["source"]], observed=True).cumsum()
+    run = days.groupby([days["item_id"], days["source"], grp], observed=True).cumcount() + 1
+    stale = days.loc[run >= run_days, ["item_id", "source", "date"]]
+    if stale.empty:
+        return df
+    key = df.loc[has_src, ["item_id", "source", "date"]]
+    hit = key.merge(stale, how="left", on=["item_id", "source", "date"], indicator=True)["_merge"].eq("both")
+    drop_idx = key.index[hit.to_numpy()]
+    return df.drop(index=drop_idx)
 
 
 def bid_sources_sql_filter(column: str = "source") -> str:
