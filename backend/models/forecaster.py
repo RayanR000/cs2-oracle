@@ -46,10 +46,12 @@ from models.item_parser import (
     TRAILING_WINDOW_SOURCES,
     archive_universe_sql_filter,
     drop_stale_ballots,
-    stale_run_days_setting,
     parse_item_name,
     phantom_slug_sql_filter,
     phase_collapsed_sql_filter,
+    stale_gap_break_days,
+    stale_lookback_days,
+    stale_run_days_setting,
 )
 
 # Re-export: archive readers take universe rules from this module, and the
@@ -2028,9 +2030,9 @@ class ItemForecaster:
                     f"  REPLAY_ANCHOR={_anchor}: archive read bounded at that "
                     f"date. This is a backdated replay, not a live forecast."
                 )
-            # The stale-ballot run needs STALE_RUN_DAYS - 1 observations before
-            # the first voted date; read them, vote, then trim back to `cutoff`.
-            _stale_lookback = max(0, stale_run_days_setting() - 1)
+            # The stale-ballot run needs up to stale_lookback_days() raw days
+            # before the first voted date; read them, vote, then trim to `cutoff`.
+            _stale_lookback = stale_lookback_days()
             # Raw rows stay inside DuckDB: materialising them in pandas and
             # voting there peaked above the CI runner's memory on the 12.4M-row
             # train read (killed twice on 2026-09-28). Some Parquet years store
@@ -2287,6 +2289,7 @@ class ItemForecaster:
         # `rows_sql` appears exactly once because the training read binds a
         # `?` inside it.
         run_days = stale_run_days_setting()
+        gap_days = stale_gap_break_days()
         if run_days > 0:
             stale_ctes = f"""
             sday AS (
@@ -2295,7 +2298,8 @@ class ItemForecaster:
                 FROM src0 WHERE source IS NOT NULL GROUP BY item_id, source, date
             ),
             sflag AS (
-                SELECT *, COALESCE(nd = 1 AND lag(nd) OVER w = 1 AND mn = lag(mx) OVER w, false) AS unchanged
+                SELECT *, COALESCE(nd = 1 AND lag(nd) OVER w = 1 AND mn = lag(mx) OVER w
+                                   AND date_diff('day', lag(date) OVER w, date) <= {gap_days}, false) AS unchanged
                 FROM sday WINDOW w AS (PARTITION BY item_id, source ORDER BY date)
             ),
             sgrp AS (

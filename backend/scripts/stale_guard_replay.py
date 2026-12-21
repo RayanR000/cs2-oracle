@@ -8,7 +8,7 @@ outcomes voted WITH the guard: the clean price is the truth either way.
 
     venv/bin/python -m scripts.stale_guard_replay train  <arm> <model_dir>
     venv/bin/python -m scripts.stale_guard_replay serve  <arm> <model_dir> <out_dir>
-    venv/bin/python -m scripts.stale_guard_replay score  <out_dir>
+    venv/bin/python -m scripts.stale_guard_replay score  <out_dir> [guarded|control]
 
 ``train`` and ``serve`` each run in their own process per arm so no module
 state (caches, env-derived constants) crosses arms.
@@ -98,8 +98,13 @@ def paired_frame(served: pd.DataFrame, outcomes: pd.DataFrame, floor: float = 1.
     s["is"] = interval_score(s["low"], s["high"], s["realised"], s["current"])
     s["cov"] = ((s["realised"] >= s["low"]) & (s["realised"] <= s["high"])).astype(float)
     s["rel_ae"] = (s["mid"] - s["realised"]).abs() / s["realised"]
-    s["tier"] = s["current"].map(tier_of)
-    return s
+    # One tier per (anchor, h, item), from the guarded arm's quote, so a tier
+    # cell holds the same rows in both arms (the arms quote different prices).
+    ref_arm = "guarded" if (s["arm"] == "guarded").any() else s["arm"].iloc[0] if len(s) else None
+    tier_src = s[s["arm"] == ref_arm][["anchor", "h", "item_id", "current"]].rename(columns={"current": "_tier_px"})
+    s = s.merge(tier_src, on=["anchor", "h", "item_id"], how="left")
+    s["tier"] = s["_tier_px"].map(tier_of)
+    return s.drop(columns="_tier_px")
 
 
 def block_bootstrap_ratio(per_anchor: pd.DataFrame, block: int, n: int, seed: int) -> tuple[float, float]:
@@ -132,7 +137,13 @@ def score(paired: pd.DataFrame, cfg: dict) -> dict:
             pt = ph if tier == "ALL" else ph[ph["tier"] == tier]
             if pt.empty:
                 continue
-            row = {"h": h, "tier": tier, "n_per_arm": int(len(pt) / 2), "n_anchors": int(pt["anchor"].nunique())}
+            row = {
+                "h": h,
+                "tier": tier,
+                "n_control": int((pt["arm"] == "control").sum()),
+                "n_guarded": int((pt["arm"] == "guarded").sum()),
+                "n_anchors": int(pt["anchor"].nunique()),
+            }
             for arm in ("control", "guarded"):
                 pa = pt[pt["arm"] == arm]
                 row[f"{arm}_cov"] = float(pa["cov"].mean())
@@ -158,7 +169,13 @@ def train(arm: str, model_dir: str) -> int:
     cfg = load_config()
     env = arm_env(cfg, arm, model_dir)
     t = cfg["train"]
-    env.update({"REPLAY_ANCHOR": t["REPLAY_ANCHOR"], "FORCE_RETRAIN": t["FORCE_RETRAIN"], "TRAIN_HORIZONS": t["TRAIN_HORIZONS"]})
+    env.update(
+        {
+            "REPLAY_ANCHOR": t["REPLAY_ANCHOR"],
+            "FORCE_RETRAIN": t["FORCE_RETRAIN"],
+            "TRAIN_HORIZONS": t["TRAIN_HORIZONS"],
+        }
+    )
     cmd = [sys.executable, "scripts/forecast_prices.py", t["mode"]]
     logger.info(f"train {arm}: {' '.join(cmd)} (model_dir={model_dir})")
     return subprocess.call(cmd, cwd=BACKEND, env=env)
@@ -169,6 +186,7 @@ def serve(arm: str, model_dir: str, out_dir: str) -> int:
     cfg = load_config()
     os.environ.update(arm_env(cfg, arm, model_dir))
     from models.forecaster import ItemForecaster
+
     from scripts.replay_serving import _served_rows
 
     rows = []
@@ -192,12 +210,22 @@ def serve(arm: str, model_dir: str, out_dir: str) -> int:
     return 0
 
 
-def outcomes_frame(cfg: dict) -> pd.DataFrame:
-    """Realised prices with the GUARD on, resolved as replay_serving does."""
+def result_name(yardstick: str) -> str:
+    """``result.json`` is the preregistered read (guarded yardstick); any other
+    yardstick is a secondary read in its own file."""
+    return "result.json" if yardstick == "guarded" else f"result_{yardstick}_yardstick.json"
+
+
+def outcomes_frame(cfg: dict, yardstick: str = "guarded") -> pd.DataFrame:
+    """Realised prices voted as ``yardstick``'s arm votes, resolved as
+    replay_serving does. The preregistered read uses the guarded arm; the
+    control yardstick is the secondary read the review asked for (each arm
+    then scores on a basis only one of them quoted from)."""
     os.environ.pop("REPLAY_ANCHOR", None)
-    os.environ["STALE_RUN_DAYS"] = cfg["arms"]["guarded"]["STALE_RUN_DAYS"]
+    os.environ["STALE_RUN_DAYS"] = cfg["arms"][yardstick]["STALE_RUN_DAYS"]
     os.environ["VOTED_CACHE"] = "0"
     from models.forecaster import ItemForecaster
+
     from scripts.replay_serving import _resolve
 
     fc = ItemForecaster(serving_reads=True, prune_failed_groups=False)
@@ -214,15 +242,18 @@ def outcomes_frame(cfg: dict) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def score_leg(out_dir: str) -> int:
+def score_leg(out_dir: str, yardstick: str = "guarded") -> int:
     cfg = load_config()
     out = Path(out_dir)
-    served = pd.concat([pd.read_parquet(out / f"served_{a}.parquet") for a in ("control", "guarded")], ignore_index=True)
-    oc = outcomes_frame(cfg)
+    served = pd.concat(
+        [pd.read_parquet(out / f"served_{a}.parquet") for a in ("control", "guarded")], ignore_index=True
+    )
+    oc = outcomes_frame(cfg, yardstick)
     paired = paired_frame(served, oc, floor=cfg["scoring"]["tiers_usd"][0])
     result = score(paired, cfg)
     result["data_commit"] = cfg["data"]["commit"]
-    dest = CONFIG.parent / "result.json"
+    result["yardstick"] = yardstick
+    dest = CONFIG.parent / result_name(yardstick)
     dest.write_text(json.dumps(result, indent=2, default=float))
     print(json.dumps(result["verdict"]), "ship=", result["ship"])
     return 0
@@ -238,7 +269,7 @@ def main(argv: list[str]) -> int:
     if leg == "serve":
         return serve(argv[1], argv[2], argv[3])
     if leg == "score":
-        return score_leg(argv[1])
+        return score_leg(argv[1], argv[2] if len(argv) > 2 else "guarded")
     print(__doc__)
     return 2
 

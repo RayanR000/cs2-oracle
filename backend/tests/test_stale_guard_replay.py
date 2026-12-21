@@ -31,7 +31,10 @@ def _outcomes(served):
 def test_paired_rows_are_identical_across_arms_and_floor_applies():
     s = _served()
     p = paired_frame(s, _outcomes(s), floor=1.0)
-    keys = {arm: set(map(tuple, p[p["arm"] == arm][["anchor", "h", "item_id"]].to_numpy())) for arm in ("control", "guarded")}
+    keys = {
+        arm: set(map(tuple, p[p["arm"] == arm][["anchor", "h", "item_id"]].to_numpy()))
+        for arm in ("control", "guarded")
+    }
     assert keys["control"] == keys["guarded"]
     assert "only-control" not in set(p["item_id"])
     assert "i4" not in set(p["item_id"])  # $0.50 is below the floor
@@ -56,3 +59,23 @@ def test_interval_score_penalises_misses():
 def test_block_bootstrap_constant_ratio():
     pa = pd.DataFrame({"control": [1.0, 2.0, 3.0, 4.0], "guarded": [0.5, 1.0, 1.5, 2.0]})
     assert block_bootstrap_ratio(pa, 2, 100, 0) == (0.5, 0.5)
+
+
+def test_tier_is_shared_across_arms():
+    s = _served()
+    # arms quote either side of the $5 tier edge for one item
+    s.loc[(s["arm"] == "control") & (s["item_id"] == "i0"), "current"] = 4.9
+    s.loc[(s["arm"] == "guarded") & (s["item_id"] == "i0"), "current"] = 5.1
+    p = paired_frame(s, _outcomes(s), floor=1.0)
+    tiers = p[p["item_id"] == "i0"].groupby("arm")["tier"].unique()
+    assert tiers["control"].tolist() == tiers["guarded"].tolist()
+    r = score(p, CFG)
+    for c in r["cells"]:
+        assert c["n_control"] == c["n_guarded"]
+
+
+def test_secondary_yardstick_writes_its_own_file():
+    from scripts.stale_guard_replay import result_name
+
+    assert result_name("guarded") == "result.json"  # the preregistered read
+    assert result_name("control") == "result_control_yardstick.json"

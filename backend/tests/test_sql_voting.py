@@ -183,7 +183,12 @@ def _frozen_rows(seed: int, n_items: int = 12, n_days: int = 40) -> pd.DataFrame
     the conditional stand-down.
     """
     rng = np.random.default_rng(seed)
-    frozen_pool = ["aggregator_youpin", "aggregator_csfloat", "aggregator_steam_17mafo"] + sorted(CONDITIONAL_STEAM_SOURCES)
+    frozen_pool = [
+        "aggregator_youpin",
+        "aggregator_csfloat",
+        "aggregator_steam_17mafo",
+        *sorted(CONDITIONAL_STEAM_SOURCES),
+    ]
     rows = []
     for i in range(n_items):
         item = f"item-{i}"
@@ -243,9 +248,10 @@ def test_sql_stale_guard_boundary_cases(monkeypatch):
     actual = _canon(_sql_vote(df))
     pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
     youpin_days = actual.loc[actual["n_ask_sources"] == 3, "date"].map(lambda x: (x - d(1)).days + 1).tolist()
-    # run from day 5 counts observations 5..12 then 20.. : day 12 is the 8th -> drops,
-    # day 25 is two-valued (votes, both rows), day 26 restarts
-    assert 11 in youpin_days and 12 not in youpin_days and 20 not in youpin_days
+    # run from day 5 counts observations 5..12: day 12 is the 8th -> drops; the
+    # 8-day gap to day 20 breaks the run (> STALE_RUN_GAP_BREAK_DAYS), so day 20
+    # restarts; day 25 is two-valued (votes, both rows), day 26 restarts
+    assert 11 in youpin_days and 12 not in youpin_days and 20 in youpin_days
     assert 25 in youpin_days and 26 in youpin_days and 30 in youpin_days
 
 

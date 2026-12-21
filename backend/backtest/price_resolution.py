@@ -223,11 +223,11 @@ def load_voted_prices(
         return pd.DataFrame(columns=["item_id", "date", "price"])
 
     lookback_start = min_date - pd.to_timedelta(int(max_span_days), unit="D")
-    # The stale-ballot run (models.item_parser.drop_stale_ballots) needs
-    # STALE_RUN_DAYS - 1 earlier observations; read them, vote, then trim.
-    from models.item_parser import stale_run_days_setting
+    # The stale-ballot run (models.item_parser.drop_stale_ballots) needs up to
+    # stale_lookback_days() earlier raw days; read them, vote, then trim.
+    from models.item_parser import stale_lookback_days
 
-    read_start = lookback_start - pd.to_timedelta(max(0, stale_run_days_setting() - 1), unit="D")
+    read_start = lookback_start - pd.to_timedelta(stale_lookback_days(), unit="D")
 
     con = duckdb.connect(config={"memory_limit": os.environ.get("VOTED_DUCKDB_MEMORY_LIMIT", "2GB")})
     try:

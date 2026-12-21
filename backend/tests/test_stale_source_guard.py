@@ -147,3 +147,49 @@ def test_all_stale_group_keeps_its_ballots():
     b = _rows([(d, 30.0) for d in range(1, 11)], source="aggregator_sync")
     out = drop_stale_ballots(pd.concat([a, b], ignore_index=True), run_days=8)
     assert len(out) == 20
+
+
+def test_gap_wider_than_seven_days_breaks_the_run():
+    # days 1-3 then 12-19: the 9-day gap breaks the run, as in models/staleness.py
+    days = [1, 2, 3, *list(range(12, 20))]
+    out = _unstale(_rows([(d, 100.0) for d in days]), 8)
+    assert _kept_days(out) == [1, 2, 3, *list(range(12, 19))]
+
+
+def test_mask_is_positional_under_a_duplicate_index():
+    df = pd.concat(
+        [
+            _rows([(d, 100.0) for d in range(1, 11)]),
+            _rows([(d, 50.0 + d) for d in range(1, 11)], source="aggregator_buff163"),
+        ]
+    )
+    assert df.index.duplicated().any()
+    m = stale_ballot_mask(df, 8)
+    assert int(m.sum()) == 3
+    assert set(df.loc[m.to_numpy(), "source"]) == {"aggregator_youpin"}
+
+
+def test_load_voted_prices_window_edge_with_gappy_frozen_feed(tmp_path, monkeypatch):
+    """A frozen feed that quotes every 5 days: any window start must vote as a
+    full-history read does (the run is bounded by the 7-day gap break, so the
+    widening is exact)."""
+    from backtest.price_resolution import load_voted_prices
+
+    monkeypatch.delenv("STALE_RUN_DAYS", raising=False)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    rows = []
+    for k in range(120):
+        day = date(2026, 7, 1) + timedelta(days=k)
+        if k % 5 == 0:
+            rows.append(("ak", day, "aggregator_youpin", 53.0, 1))
+        for j, src in enumerate(["aggregator_buff163", "aggregator_csfloat", "aggregator_skinport"]):
+            rows.append(("ak", day, src, 50.0 + j + 0.02 * k, 1))
+    pd.DataFrame(rows, columns=["item_slug", "day", "source", "mean_price", "volume"]).to_parquet(
+        archive / "prices-2026.parquet"
+    )
+    full = load_voted_prices(archive, ["ak"], date(2026, 7, 1), date(2026, 10, 28), max_span_days=0)
+    for start in [date(2026, 8, 20), date(2026, 9, 3), date(2026, 9, 14)]:
+        edge = load_voted_prices(archive, ["ak"], start, date(2026, 10, 28), max_span_days=0)
+        want = full[full["date"] >= start].reset_index(drop=True)
+        pd.testing.assert_frame_equal(edge.reset_index(drop=True), want)
