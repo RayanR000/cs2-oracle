@@ -70,6 +70,12 @@ DIRECTION_FLAT_TOLERANCE_PCT = 0.5
 #: between runs. Ties are kept, as `<=` intends.
 VOTE_TIE_RTOL = 1e-9
 
+#: Maximum allowed high/low price ratio for a 2-row ask group in voting.
+#: With >=3 rows the 2-sigma outlier mask rejects junk asks, but a 2-row
+#: median is the mean: e.g. youpin ($1,041.67) + csfloat ($99,999.99)
+#: fabricated $50,520.83 (+4,750%). Beyond this ratio the item-day is dropped.
+TWO_SOURCE_MAX_RATIO = 3.0
+
 #: How a NULL source is spelled inside `source_set`. The pre-2026 series is
 #: NULL-sourced throughout, so every pre-2026 item-day carries this one value
 #: and can never register as a composition change against itself.
@@ -863,7 +869,10 @@ class ItemForecaster:
     # v12: source_set on the voted frame -- the composition-break detector's
     # input. A v11 frame lacks the column, so a stale cache would silently
     # disable the detector and fall back to the item-count rule alone.
-    VOTED_CACHE_VERSION = 12
+    # v13: 2-row ask groups whose max/min exceeds TWO_SOURCE_MAX_RATIO (3.0)
+    # are dropped instead of averaged into a midpoint (e.g. a lone real ask
+    # plus a $99,999.99 placeholder listing).
+    VOTED_CACHE_VERSION = 13
     VOTED_CACHE_PREFIX = "voted_"
     VOTED_CACHE_MAX_ENTRIES = 3
 
@@ -2188,6 +2197,17 @@ class ItemForecaster:
             source_set = "|".join(sorted(set(group["source"].fillna(NULL_SOURCE_SET_LABEL))))
 
             consensus = np.median(prices)
+            if n_sources == 2:
+                lo, hi = float(np.min(prices)), float(np.max(prices))
+                if lo > 0 and hi > TWO_SOURCE_MAX_RATIO * lo:
+                    return pd.Series(
+                        {
+                            "price": np.nan,
+                            "volume": np.nan,
+                            "n_ask_sources": n_ask_sources,
+                            "source_set": source_set,
+                        }
+                    )
             if n_sources < 3:
                 return pd.Series(
                     {
@@ -2234,6 +2254,7 @@ class ItemForecaster:
         # Slow path: multi-source rows (small subset, typically <2% of groups)
         if len(multi_df) > 0:
             result_multi = multi_df.groupby(["item_id", "date"], as_index=False).apply(vote).reset_index(drop=True)
+            result_multi = result_multi[result_multi["price"].notna()].reset_index(drop=True)
         else:
             result_multi = pd.DataFrame(columns=["item_id", "date", "price", "volume", "n_ask_sources", "source_set"])
 
@@ -2255,7 +2276,8 @@ class ItemForecaster:
         means and Steam spot; stand ``aggregator_sync`` down where
         >=MIN_ASKS_TO_DROP_SYNC other sources vote (NULL is one bucket); then
         median, with sources >2 population-std from it masked out when a group
-        has >=3 rows (ties within VOTE_TIE_RTOL kept). NaN volume counts as
+        has >=3 rows (ties within VOTE_TIE_RTOL kept) and 2-row groups with
+        max > TWO_SOURCE_MAX_RATIO * min dropped. NaN volume counts as
         missing, and an all-missing sum is 0.
         """
 
@@ -2283,6 +2305,7 @@ class ItemForecaster:
             stats AS (
                 SELECT item_id, date, COUNT(*) AS n, median(price) AS med,
                        stddev_pop(price) AS sd,
+                       min(price) AS p_min, max(price) AS p_max,
                        COUNT(DISTINCT COALESCE(source, '__null__')) AS n_ask_sources,
                        string_agg(DISTINCT COALESCE(source, '{NULL_SOURCE_SET_LABEL}'), '|'
                                   ORDER BY COALESCE(source, '{NULL_SOURCE_SET_LABEL}')) AS source_set,
@@ -2299,6 +2322,11 @@ class ItemForecaster:
                    any_value(s.source_set) AS source_set
             FROM kept k JOIN stats s USING (item_id, date)
             GROUP BY k.item_id, k.date
+            HAVING NOT (
+                any_value(s.n) = 2
+                AND any_value(s.p_min) > 0
+                AND any_value(s.p_max) > {TWO_SOURCE_MAX_RATIO} * any_value(s.p_min)
+            )
         """
 
     def fetch_events(self) -> pd.DataFrame:

@@ -173,3 +173,56 @@ def test_chunked_archive_read_keeps_source_set_categorical(tmp_path, monkeypatch
 
     assert isinstance(out["source_set"].dtype, pd.CategoricalDtype)
     assert set(out["source_set"].astype(str)) == set(ASKS)
+
+
+def test_two_source_disagreement_drops_item_day():
+    """Souvenir AK-47 | AUTOEXEC (FN), 2026-12-16: after buff163/csgotrader
+    dropped out, only youpin ($1,041.67) and csfloat ($99,999.99) remained.
+    The 2-row median fabricated $50,520.83 (+4,750%)."""
+    day = pd.Timestamp("2026-12-16").date()
+    df = pd.DataFrame(
+        [
+            ("bad", day, 1041.67, np.nan, "aggregator_youpin"),
+            ("bad", day, 99999.99, np.nan, "aggregator_csfloat"),
+            ("ok", day, 100.0, 1.0, "aggregator_youpin"),
+            ("ok", day, 105.0, 2.0, "aggregator_csfloat"),
+        ],
+        columns=["item_id", "date", "price", "volume", "source"],
+    )
+    for out in (ItemForecaster._apply_multi_source_voting(df.copy()), _sql_vote(df)):
+        assert out["item_id"].tolist() == ["ok"]
+        assert out["price"].tolist() == [102.5]
+        assert out["n_ask_sources"].tolist() == [2]
+
+
+def test_two_source_at_ratio_boundary_is_kept():
+    day = pd.Timestamp("2026-12-16").date()
+    df = pd.DataFrame(
+        [
+            ("edge", day, 100.0, 1.0, "aggregator_youpin"),
+            ("edge", day, 300.0, 1.0, "aggregator_csfloat"),
+            ("over", day, 100.0, 1.0, "aggregator_youpin"),
+            ("over", day, 300.01, 1.0, "aggregator_csfloat"),
+        ],
+        columns=["item_id", "date", "price", "volume", "source"],
+    )
+    for out in (ItemForecaster._apply_multi_source_voting(df.copy()), _sql_vote(df)):
+        assert out["item_id"].tolist() == ["edge"]
+        assert out["price"].tolist() == [200.0]
+
+
+def test_two_source_all_dropped_returns_empty_with_schema():
+    day = pd.Timestamp("2026-12-16").date()
+    df = pd.DataFrame(
+        [
+            ("bad", day, 10.0, 1.0, "aggregator_youpin"),
+            ("bad", day, 50.0, 1.0, "aggregator_csfloat"),
+        ],
+        columns=["item_id", "date", "price", "volume", "source"],
+    )
+    pd_out = ItemForecaster._apply_multi_source_voting(df.copy())
+    sql_out = _sql_vote(df)
+    assert len(pd_out) == 0
+    assert len(sql_out) == 0
+    assert pd_out["n_ask_sources"].dtype == np.int64
+    assert isinstance(pd_out["source_set"].dtype, pd.CategoricalDtype)
