@@ -140,21 +140,24 @@ def stale_run_days_setting() -> int:
     return int(os.environ.get("STALE_RUN_DAYS", STALE_RUN_DAYS))
 
 
-def drop_stale_ballots(df, run_days: int):
-    """Drop rows whose (item, source) quote has sat unchanged for ``run_days``.
+def stale_ballot_mask(df, run_days: int):
+    """Boolean Series over ``df``: True where the (item, source) quote has sat
+    unchanged for ``run_days`` observations.
 
     ``df`` has ``item_id, date, price, source``. Per (item, source, date) the
     day is *unchanged* when it has exactly one distinct price equal to the
     previous observed day's single price; the run is the count of consecutive
-    unchanged days + 1, and every row on a day with run >= ``run_days`` goes.
-    ``source IS NULL`` (the pre-2026 single series) is exempt. Held equal to
-    the SQL path in ``ItemForecaster._multi_source_voting_sql``.
+    unchanged days + 1, and every row on a day with run >= ``run_days`` is
+    stale. ``source IS NULL`` (the pre-2026 single series) is never stale.
     """
+    import pandas as pd
+
+    mask = pd.Series(False, index=df.index)
     if run_days <= 0 or df.empty or "source" not in df.columns:
-        return df
+        return mask
     has_src = df["source"].notna()
     if not has_src.any():
-        return df
+        return mask
     days = (
         df.loc[has_src]
         .groupby(["item_id", "source", "date"], observed=True)["price"]
@@ -169,11 +172,33 @@ def drop_stale_ballots(df, run_days: int):
     run = days.groupby([days["item_id"], days["source"], grp], observed=True).cumcount() + 1
     stale = days.loc[run >= run_days, ["item_id", "source", "date"]]
     if stale.empty:
-        return df
+        return mask
     key = df.loc[has_src, ["item_id", "source", "date"]]
     hit = key.merge(stale, how="left", on=["item_id", "source", "date"], indicator=True)["_merge"].eq("both")
-    drop_idx = key.index[hit.to_numpy()]
-    return df.drop(index=drop_idx)
+    mask.loc[key.index[hit.to_numpy()]] = True
+    return mask
+
+
+def drop_stale_ballots(df, run_days: int):
+    """Drop stale ballots from every (item, date) group that keeps a live one.
+
+    A stale ballot never outvotes a live one, but a group whose ballots are all
+    stale keeps them: deleting those removed 5.9% of >=$1 item-days on the
+    2026-10..12 archive (single flat feeds: csfloat-, sync- or youpin-only) and
+    left their forecasts unresolvable. Held equal to the SQL path in
+    ``ItemForecaster._multi_source_voting_sql``.
+    """
+    stale = stale_ballot_mask(df, run_days)
+    if not stale.any():
+        return df
+    live_groups = df.loc[~stale, ["item_id", "date"]].drop_duplicates()
+    in_live = (
+        df[["item_id", "date"]]
+        .merge(live_groups, how="left", on=["item_id", "date"], indicator=True)["_merge"]
+        .eq("both")
+        .to_numpy()
+    )
+    return df[~(stale.to_numpy() & in_live)]
 
 
 def bid_sources_sql_filter(column: str = "source") -> str:

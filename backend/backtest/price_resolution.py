@@ -223,6 +223,11 @@ def load_voted_prices(
         return pd.DataFrame(columns=["item_id", "date", "price"])
 
     lookback_start = min_date - pd.to_timedelta(int(max_span_days), unit="D")
+    # The stale-ballot run (models.item_parser.drop_stale_ballots) needs
+    # STALE_RUN_DAYS - 1 earlier observations; read them, vote, then trim.
+    from models.item_parser import stale_run_days_setting
+
+    read_start = lookback_start - pd.to_timedelta(max(0, stale_run_days_setting() - 1), unit="D")
 
     con = duckdb.connect(config={"memory_limit": os.environ.get("VOTED_DUCKDB_MEMORY_LIMIT", "2GB")})
     try:
@@ -238,7 +243,7 @@ def load_voted_prices(
                        TRY_CAST(s.volume AS DOUBLE) AS volume, s.source
                 FROM {relation} s
                 JOIN wanted_slugs w ON w.item_slug = s.item_slug
-                WHERE s.day BETWEEN DATE '{lookback_start}' AND DATE '{max_date}'
+                WHERE s.day BETWEEN DATE '{read_start}' AND DATE '{max_date}'
             ) WHERE price IS NOT NULL AND NOT isnan(price)
         """
         n_chunks = max(1, int(os.environ.get("VOTED_CHUNKS", "8")))
@@ -255,4 +260,5 @@ def load_voted_prices(
     if df.empty:
         return pd.DataFrame(columns=["item_id", "date", "price"])
     df["date"] = pd.to_datetime(df["date"]).dt.date
+    df = df[df["date"] >= pd.Timestamp(lookback_start).date()]
     return df.sort_values(["item_id", "date"]).reset_index(drop=True)

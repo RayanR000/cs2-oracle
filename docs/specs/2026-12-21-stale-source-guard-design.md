@@ -68,8 +68,13 @@ rule proves too costly.
      so a stale ballot never counts toward either.
    - Exempt `source IS NULL`, the pre-2026 single series, which already has
      frozen-run label voiding.
-   - If every ballot in a group is stale, the group drops out, matching how
-     all-bid groups drop today.
+   - ~~If every ballot in a group is stale, the group drops out.~~
+     **Amended 2026-12-21 during implementation:** a stale ballot is dropped
+     only where its (item, date) keeps a live ballot. Dropping all-stale groups
+     removed 5.9% of >=$1 item-days on the 2026-10..12 archive (items quoted
+     only by csfloat, sync or youpin), which would have shrunk the served
+     universe and made their forecasts unresolvable against the backtest's
+     10% resolution gate. Those item-days vote exactly as before.
 2. **Both voting paths.** Implement in the pandas reference
    (`_apply_multi_source_voting`) and in the SQL path
    (`_multi_source_voting_sql`), with parity and boundary tests in

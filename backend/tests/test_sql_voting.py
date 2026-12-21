@@ -247,3 +247,21 @@ def test_sql_stale_guard_boundary_cases(monkeypatch):
     # day 25 is two-valued (votes, both rows), day 26 restarts
     assert 11 in youpin_days and 12 not in youpin_days and 20 not in youpin_days
     assert 25 in youpin_days and 26 in youpin_days and 30 in youpin_days
+
+
+def test_sql_all_stale_group_keeps_its_ballots(monkeypatch):
+    """No live ballot left: the flat quotes keep voting, in both paths. A
+    frozen bid (excluded anyway) must not count as the live ballot."""
+    monkeypatch.delenv("STALE_RUN_DAYS", raising=False)
+    d = lambda k: (pd.Timestamp("2026-10-01") + pd.Timedelta(days=k - 1)).date()  # noqa: E731
+    rows = []
+    for k in range(1, 15):
+        rows.append(("y", d(k), 100.0, 1.0, "aggregator_youpin"))
+        rows.append(("y", d(k), 30.0, 1.0, "aggregator_csfloat"))
+        rows.append(("y", d(k), 20.0 + k, 1.0, sorted(BID_SOURCES)[0]))
+    df = pd.DataFrame(rows, columns=["item_id", "date", "price", "volume", "source"])
+    expected = _canon(ItemForecaster._apply_multi_source_voting(df.copy()))
+    actual = _canon(_sql_vote(df))
+    assert len(actual) == 14
+    pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+    assert (actual["n_ask_sources"] == 2).all()

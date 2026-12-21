@@ -865,7 +865,10 @@ class ItemForecaster:
     # v12: source_set on the voted frame -- the composition-break detector's
     # input. A v11 frame lacks the column, so a stale cache would silently
     # disable the detector and fall back to the item-count rule alone.
-    VOTED_CACHE_VERSION = 12
+    # v13: frozen ballots (same quote for STALE_RUN_DAYS observations) stop
+    # voting, and the read widens by STALE_RUN_DAYS - 1 days to compute the run.
+    # The guard's value is also in the key, for the replay's control arm.
+    VOTED_CACHE_VERSION = 13
     VOTED_CACHE_PREFIX = "voted_"
     VOTED_CACHE_MAX_ENTRIES = 3
 
@@ -2025,6 +2028,9 @@ class ItemForecaster:
                     f"  REPLAY_ANCHOR={_anchor}: archive read bounded at that "
                     f"date. This is a backdated replay, not a live forecast."
                 )
+            # The stale-ballot run needs STALE_RUN_DAYS - 1 observations before
+            # the first voted date; read them, vote, then trim back to `cutoff`.
+            _stale_lookback = max(0, stale_run_days_setting() - 1)
             # Raw rows stay inside DuckDB: materialising them in pandas and
             # voting there peaked above the CI runner's memory on the 12.4M-row
             # train read (killed twice on 2026-09-28). Some Parquet years store
@@ -2036,7 +2042,7 @@ class ItemForecaster:
                            TRY_CAST(volume AS DOUBLE) AS volume, source
                     FROM {relation} sub
                     {slug_join}
-                    WHERE day >= ?
+                    WHERE day >= CAST(? AS DATE) - INTERVAL {_stale_lookback} DAY
                       {_upper_bound}
                       AND (source IS NULL OR source NOT LIKE 'historical_fallback:%')
                       AND {phase_collapsed_sql_filter("sub.item_slug")}
@@ -2076,6 +2082,8 @@ class ItemForecaster:
                 p["source_set"] = p["source_set"].cat.set_categories(cats)
             df = pd.concat(parts, ignore_index=True)
             del parts
+            if _stale_lookback:
+                df = df[df["date"] >= pd.Timestamp(cutoff).date()].reset_index(drop=True)
             n_after = len(df)
             logger.info(
                 f"  {n_after:,} rows (Parquet, voted from {n_before:,} rows "
@@ -2273,16 +2281,18 @@ class ItemForecaster:
         cond = _in_list(CONDITIONAL_STEAM_SOURCES)
         # Stale-ballot guard, as `drop_stale_ballots`: per (item, source) the
         # run of consecutive observations whose single price repeats the
-        # previous observation's single price. `rows_sql` appears exactly once
-        # because the training read binds a `?` inside it.
+        # previous observation's single price; a stale ballot is dropped only
+        # where its (item, date) keeps a live one. It runs after the source
+        # exclusion, as in pandas, so a bid never counts as the live ballot.
+        # `rows_sql` appears exactly once because the training read binds a
+        # `?` inside it.
         run_days = stale_run_days_setting()
         if run_days > 0:
             stale_ctes = f"""
-            raw AS (SELECT * FROM ({rows_sql}) r0),
             sday AS (
                 SELECT item_id, source, date, min(price) AS mn, max(price) AS mx,
                        COUNT(DISTINCT price) AS nd
-                FROM raw WHERE source IS NOT NULL GROUP BY item_id, source, date
+                FROM src0 WHERE source IS NOT NULL GROUP BY item_id, source, date
             ),
             sflag AS (
                 SELECT *, COALESCE(nd = 1 AND lag(nd) OVER w = 1 AND mn = lag(mx) OVER w, false) AS unchanged
@@ -2295,27 +2305,32 @@ class ItemForecaster:
             ),
             srun AS (
                 SELECT item_id, source, date,
-                       row_number() OVER (PARTITION BY item_id, source, grp ORDER BY date) AS run
+                       row_number() OVER (PARTITION BY item_id, source, grp ORDER BY date) >= {run_days} AS stale
                 FROM sgrp
             ),
-            live AS (
-                SELECT raw.* FROM raw LEFT JOIN srun
-                  ON raw.item_id = srun.item_id AND raw.source = srun.source AND raw.date = srun.date
-                WHERE srun.run IS NULL OR srun.run < {run_days}
+            flagged AS (
+                SELECT s.*, COALESCE(r.stale, false) AS stale
+                FROM src0 s LEFT JOIN srun r
+                  ON s.item_id = r.item_id AND s.source = r.source AND s.date = r.date
+            ),
+            live_groups AS (SELECT DISTINCT item_id, date FROM flagged WHERE NOT stale),
+            src AS (
+                SELECT f.item_id, f.date, f.price, f.volume, f.source, f.is_cond
+                FROM flagged f LEFT JOIN live_groups g USING (item_id, date)
+                WHERE NOT (f.stale AND g.item_id IS NOT NULL)
             ),"""
-            src_from = "live"
+            src_name = "src0"
         else:
             stale_ctes = ""
-            src_from = f"({rows_sql})"
+            src_name = "src"
         return f"""
-            WITH {stale_ctes}
-            src AS (
+            WITH {src_name} AS (
                 SELECT item_id, date, price,
                        CASE WHEN isnan(volume) THEN NULL ELSE volume END AS volume,
                        source, COALESCE(source IN ({cond}), false) AS is_cond
-                FROM {src_from} r
+                FROM ({rows_sql}) r
                 WHERE source IS NULL OR source NOT IN ({excluded})
-            ),
+            ),{stale_ctes}
             n_other AS (
                 SELECT item_id, date, COUNT(DISTINCT COALESCE(source, '__null__')) AS n
                 FROM src WHERE NOT is_cond GROUP BY item_id, date
@@ -4938,6 +4953,7 @@ class ItemForecaster:
         payload = "\n".join(
             [
                 f"v={self.VOTED_CACHE_VERSION}",
+                f"stale_run_days={stale_run_days_setting()}",
                 f"cutoff={cutoff}",
                 # Without this a replay reuses the live frame, which holds every
                 # row after the anchor -- the leak the upper bound exists to stop.
