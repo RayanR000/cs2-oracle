@@ -26,7 +26,9 @@ yardstick. Frozen feeds had been voting in it for months:
 ## The change
 
 - A ballot is stale once that source's quote for that item has been identical
-  for `STALE_RUN_DAYS = 8` consecutive observations (`models/item_parser.py`:
+  for `STALE_RUN_DAYS = 8` consecutive observations, none more than 7 days
+  apart (a gap over `STALE_RUN_GAP_BREAK_DAYS = 7`, as in `models/staleness.py`,
+  restarts the run) (`models/item_parser.py`:
   `stale_ballot_mask`, `drop_stale_ballots`).
   - Stale ballots are dropped wherever the (item, date) keeps a live ballot.
   - The rule runs in both voting paths, held equal by `tests/test_sql_voting.py`.
@@ -36,9 +38,11 @@ yardstick. Frozen feeds had been voting in it for months:
   only by csfloat, sync or youpin), which would have shrunk the served
   universe and pushed their forecasts past the backtest's 10% resolution gate.
   Those item-days still carry a flat or frozen price, as they did before.
-- Readers widen their raw window by 7 days so the run is computed at the first
-  voted date: the training read and `load_voted_prices`, which the backtest
-  and the paper trader use.
+- Readers widen their raw window by (8 - 1) x 7 = 49 days so the run is
+  exact at the first voted date even for a feed with gaps: the training read
+  and `load_voted_prices`, which the backtest and the paper trader use. On the
+  real archive this gives 0 item-days that differ from a full-history vote.
+- `STALE_RUN_DAYS=0` turns the guard off.
 - `VOTED_CACHE_VERSION` is now 13 (14 if #194 merges first), and the guard's
   value is in the cache key.
 
@@ -58,9 +62,34 @@ Setup:
 | 3 | 12,697 | 69.9% -> **80.8%** | **0.757** [0.700, 0.840] |
 | 7 | 10,187 | 83.5% -> 86.8% | **0.947** [0.899, 0.982] |
 
-**Verdict: PASS at both horizons. Ship.**
+**Verdict: PASS at both horizons.**
 
-- At h=3 every tier improves: interval-score ratio 0.74 / 0.72 / 0.88 / 0.89
+This table is the rerun on the code after review fixes (gap-bounded run,
+positional mask, tiers paired from the guarded arm's quote). The pooled
+numbers match the first run, kept as `result_first_run_pre_review.json`.
+
+### Secondary read: the old yardstick
+
+Review pointed out that the bar scores both arms on guarded prices, which the
+control model never saw. So both arms were also scored on **control-voted**
+outcomes (`result_control_yardstick.json`):
+
+| h | coverage control -> guarded | interval score ratio [95% block CI] |
+|---|---|---|
+| 3 | 81.9% -> 75.2% | 1.170 [1.105, 1.250] |
+| 7 | 87.5% -> 86.4% | 1.030 [0.969, 1.068] |
+
+Each model wins on the price basis it was trained on. Most of the bar's gain
+is the yardstick changing, not better forecasting. **This is a data
+correctness fix, not a skill gain.** The case for it is that a quote frozen
+since 09-02 is not a market price. Served quotes, training and scoring should
+all use real prices, and on real prices the retrained model meets the 80%
+target while the current one sits near 70%. The site note frames it that way
+and claims no accuracy gain.
+
+**Verdict: ship, with a retrain at merge (below).**
+
+- At h=3 every tier improves: interval-score ratio 0.77 / 0.66 / 0.81 / 0.89
   for T1-T4, with coverage 80-86%.
 - At h=7 the guarded band over-covers (86.8% against 80%). Recalibration
   after the live retrain should narrow it. That is a calibration level, not a
@@ -77,6 +106,16 @@ Setup:
   site's coverage after the first full retrain.
 - The yardstick moves at the switch. Outcomes stored before it keep their
   prices and are not rewritten.
+
+## Merge step
+
+Dispatch `price-forecast.yml` with `mode=full` immediately after merge.
+Until then the served model was trained on the old prices and is scored on
+the new ones, which is the 70% column above.
+
+Before merge, a Model Diagnostics dispatch is worth running to check the
+training read's memory on CI. Locally the production read measured 34 s
+without the guard vs 35 s with it (max RSS 7.3 GB vs 6.5 GB).
 
 ## Consequences for open reads
 
