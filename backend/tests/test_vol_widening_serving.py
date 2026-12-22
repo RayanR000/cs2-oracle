@@ -4,7 +4,6 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
-
 from models import vol_widening
 from models.forecaster import ItemForecaster
 from scripts import vol_widening_read as read

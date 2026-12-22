@@ -49,8 +49,8 @@ def scale_from_rel(rel: float | None) -> float:
 def load_recent_panel(as_of: date, archive_dir: Path | None = None) -> pd.DataFrame:
     """Daily median price per item over the lookback, up to and including *as_of* (universe-filtered)."""
     import duckdb
-
     from db.archive import prices_relation
+
     from models.item_parser import archive_universe_sql_filter
 
     start = as_of - timedelta(days=LOOKBACK_DAYS)
