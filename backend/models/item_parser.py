@@ -23,6 +23,7 @@ Examples:
     Charm | Gritty
 """
 
+import os
 import re
 from typing import Any
 
@@ -120,6 +121,116 @@ CONDITIONAL_STEAM_SOURCES = frozenset({"aggregator_sync"})
 # 2, not 1: against a single other ask there is no consensus to defer to, and
 # dropping would leave one unchecked quote with no outlier mask.
 MIN_ASKS_TO_DROP_SYNC = 2
+
+# A ballot whose quote for an item has been identical for this many consecutive
+# observations of that source stops voting from that observation on. Frozen
+# feeds kept voting for months: `aggregator_youpin`'s upstream file was last
+# modified 2026-09-02 and it still voted in ~69% of item-days; `aggregator_sync`
+# was unchanged ~07-20..11-16. Live venues sit on an 8+ run ~2% of item-days.
+# Fixed before any coverage was computed (docs/specs/2026-12-21-stale-source-
+# guard-design.md). Observations, not calendar days: a gap does not reset it.
+STALE_RUN_DAYS = 8
+# A feed is dead on a day only when at least this share of its items repeat
+# their previous quote. Dead feeds measured exactly 100% (youpin from 09-07,
+# sync and steam_spot to 11-16); live feeds never above ~75% in a full week.
+# Without it, a cheap item honestly flat at $0.03 on a live feed was dropped
+# and a lone live outlier took the price (docs/changelog stale-source guard).
+FEED_FROZEN_SHARE = 0.99
+
+
+def stale_run_days_setting() -> int:
+    """The live run length; env ``STALE_RUN_DAYS`` overrides it, ``0`` disables.
+
+    The override exists for the acceptance replay's control arm.
+    """
+    return int(os.environ.get("STALE_RUN_DAYS", STALE_RUN_DAYS))
+
+
+def stale_gap_break_days() -> int:
+    """A gap wider than this many days between a source's observations breaks
+    its run, exactly as ``models/staleness.py`` does for label voiding. It also
+    bounds a run in calendar time, which is what makes a fixed read widening
+    exact (``stale_lookback_days``)."""
+    from models.staleness import STALE_RUN_GAP_BREAK_DAYS
+
+    return int(STALE_RUN_GAP_BREAK_DAYS)
+
+
+def stale_lookback_days() -> int:
+    """Raw days a voted read needs before its first voted date: a run of
+    ``STALE_RUN_DAYS`` observations spans at most ``(STALE_RUN_DAYS - 1)`` gaps
+    of at most ``stale_gap_break_days()`` each."""
+    run_days = stale_run_days_setting()
+    return max(0, run_days - 1) * stale_gap_break_days()
+
+
+def stale_ballot_mask(df, run_days: int):
+    """Boolean Series over ``df`` (positional): True where the (item, source)
+    quote has sat unchanged for ``run_days`` observations AND the source is a
+    dead feed that day (``FEED_FROZEN_SHARE`` of its items unchanged).
+
+    ``df`` has ``item_id, date, price, source``. Per (item, source, date) the
+    day is *unchanged* when it has exactly one distinct price equal to the
+    previous observed day's single price and that day is at most
+    ``stale_gap_break_days()`` earlier; the run is the count of consecutive
+    unchanged days + 1, and every row on a day with run >= ``run_days`` is
+    stale. ``source IS NULL`` (the pre-2026 single series) is never stale.
+    """
+    import numpy as np
+    import pandas as pd
+
+    out = np.zeros(len(df), dtype=bool)
+    if run_days <= 0 or df.empty or "source" not in df.columns:
+        return pd.Series(out, index=df.index)
+    has_src = df["source"].notna().to_numpy()
+    if not has_src.any():
+        return pd.Series(out, index=df.index)
+    days = (
+        df.loc[has_src]
+        .groupby(["item_id", "source", "date"], observed=True)["price"]
+        .agg(["min", "max", "nunique"])
+        .reset_index()
+        .sort_values(["item_id", "source", "date"])
+    )
+    g = days.groupby(["item_id", "source"], observed=True, sort=False)
+    prev_single = g["nunique"].shift(1).eq(1)
+    gap = (pd.to_datetime(days["date"]) - pd.to_datetime(g["date"].shift(1))).dt.days
+    within = gap.le(stale_gap_break_days())
+    unchanged = days["nunique"].eq(1) & prev_single & within & days["min"].eq(g["max"].shift(1))
+    grp = (~unchanged).astype("int64").groupby([days["item_id"], days["source"]], observed=True).cumsum()
+    run = days.groupby([days["item_id"], days["source"], grp], observed=True).cumcount() + 1
+    # Feed-level condition: share of the source's items, among those with a
+    # previous observation in range, whose quote repeated that day.
+    has_prev = g["date"].shift(1).notna() & within
+    feed = (
+        pd.DataFrame({"source": days["source"], "date": days["date"], "u": unchanged, "p": has_prev})
+        .groupby(["source", "date"], observed=True)[["u", "p"]]
+        .sum()
+    )
+    dead = feed.index[(feed["p"] > 0) & (feed["u"] >= FEED_FROZEN_SHARE * feed["p"])]
+    dead_key = pd.MultiIndex.from_frame(days[["source", "date"]]).isin(dead)
+    stale = days.loc[(run >= run_days).to_numpy() & dead_key, ["item_id", "source", "date"]]
+    if stale.empty:
+        return pd.Series(out, index=df.index)
+    key = df.loc[has_src, ["item_id", "source", "date"]].reset_index(drop=True)
+    hit = key.merge(stale, how="left", on=["item_id", "source", "date"], indicator=True)["_merge"].eq("both")
+    out[np.flatnonzero(has_src)[hit.to_numpy()]] = True
+    return pd.Series(out, index=df.index)
+
+
+def drop_stale_ballots(df, run_days: int):
+    """Drop every stale ballot (``stale_ballot_mask``).
+
+    An item-day priced only by dead feeds gets no price: a frozen quote is not
+    a market price. Under the feed condition that is 0.48% of >=$1 item-days
+    (2026-10..12, 22 items, all youpin/sync). The first, per-item rule made it
+    5.9%, which is why such groups once kept voting. Held equal to the SQL path
+    in ``ItemForecaster._multi_source_voting_sql``.
+    """
+    stale = stale_ballot_mask(df, run_days).to_numpy()
+    if not stale.any():
+        return df
+    return df[~stale]
 
 
 def bid_sources_sql_filter(column: str = "source") -> str:

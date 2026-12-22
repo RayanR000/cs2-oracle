@@ -25,6 +25,15 @@ from tests._rows import ForecastOutcome, Item, ItemForecast
 # Since Phase 2 the backtest reads the partitions; mirror each test's SQLite rows into them.
 
 
+@pytest.fixture(autouse=True)
+def _no_stale_guard(monkeypatch):
+    """These archives are one source quoting a flat price for weeks, which is
+    exactly what a dead feed looks like to the stale guard (and it would drop
+    them). They test scoring, not staleness: the guard has its own tests in
+    test_stale_source_guard.py and test_sql_voting.py."""
+    monkeypatch.setenv("STALE_RUN_DAYS", "0")
+
+
 def smoothed_prices(voted, anchors, **kwargs):
     """resolve_anchors projected to prices. See the note in
     tests/test_backtest_resolution.py — test-local by design."""

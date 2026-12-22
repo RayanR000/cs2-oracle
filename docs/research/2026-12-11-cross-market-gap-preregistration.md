@@ -59,3 +59,8 @@ This is a range forecaster; the claim is about centre accuracy, not direction. T
 ## Instrument
 
 `backend/scripts/cross_market_gap_read.py` (+ `tests/test_cross_market_gap_read.py`: recovered slope, one-time freeze, no window rows in the fit, refusal on a short window, a real signal passes, no signal fails, every bar). `--read` loads only the frozen file and writes nothing.
+
+
+## Amendment 2026-12-21 (disclosed): voting changed mid-window
+
+The stale-source guard (`docs/changelog/2026-12-21-stale-source-guard.md`) changes the served mid and the scored actuals from its first nightly run after merge (the switch date). The gap feature itself comes from the supply files and is unchanged. The read proceeds as frozen, but it must report the switch date and give the ratio separately for window dates resolved before and after it. A PASS that holds only on one side is INCONCLUSIVE. Chosen by the user on 2026-12-21 over holding the guard until 01-16.

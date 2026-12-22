@@ -1,0 +1,72 @@
+{
+  "frozen_at": "2026-12-21",
+  "spec": "docs/specs/2026-12-21-stale-source-guard-design.md (feed-condition amendment)",
+  "data": {
+    "repo": "cs2-oracle-data",
+    "commit": "451a1c600a48a6009b8eeebfd67b7028aeb833a4"
+  },
+  "arms": {
+    "control": {
+      "STALE_RUN_DAYS": "0"
+    },
+    "guarded": {
+      "STALE_RUN_DAYS": "8"
+    }
+  },
+  "train": {
+    "REPLAY_ANCHOR": "2026-11-01",
+    "mode": "--train-only",
+    "FORCE_RETRAIN": "1",
+    "TRAIN_HORIZONS": "3,7",
+    "env_from": ".github/workflows/price-forecast.yml forecast step",
+    "seed_artifact": "same pre-existing local artifact copied into both arm dirs so both reuse identical tuned_params (no per-arm HP search)"
+  },
+  "serve_anchors": [
+    "2026-11-02",
+    "2026-11-05",
+    "2026-11-08",
+    "2026-11-11",
+    "2026-11-14",
+    "2026-11-17",
+    "2026-11-20",
+    "2026-11-23",
+    "2026-11-26",
+    "2026-11-29",
+    "2026-12-02",
+    "2026-12-05",
+    "2026-12-08"
+  ],
+  "horizons": [
+    3,
+    7
+  ],
+  "scoring": {
+    "cohort": "current_price >= 1.0, items served by both arms at the anchor",
+    "yardstick": "guarded voting (STALE_RUN_DAYS=8, feed condition) for both arms; replay_serving._resolve(after=anchor)",
+    "interval_score_alpha": 0.2,
+    "interval_score_basis": "divided by current_price",
+    "rel_mae": "|mid-realised|/realised",
+    "tiers_usd": [
+      1,
+      5,
+      20,
+      100
+    ],
+    "bootstrap": {
+      "resamples": 2000,
+      "seed": 20261221,
+      "unit": "moving block over anchors",
+      "block_anchors": {
+        "3": 1,
+        "7": 3
+      }
+    }
+  },
+  "ship_bar": "guarded/control mean interval-score ratio <= 1.00 at BOTH h=3 and h=7 (point estimate); CI, coverage gap to 80% and per-tier figures reported either way",
+  "run_once": true,
+  "supersedes": "docs/research/artifacts/stale-source-guard-2026-12-21/ (per-item rule; found to hand flat cheap items to lone live outliers after its run)",
+  "rule": "stale = item run >= 8 observations AND source >= 99% unchanged that day (FEED_FROZEN_SHARE)",
+  "secondary_reads": {
+    "control_yardstick": "both arms scored on control-voted outcomes (STALE_RUN_DAYS=0); declared before the run, reported either way, decides framing (skill vs correctness) not the verdict"
+  }
+}

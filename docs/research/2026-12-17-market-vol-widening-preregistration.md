@@ -65,3 +65,8 @@ KILL: the signal is dropped; the exploratory result is recorded as in-sample. IN
 ## Instrument
 
 To be built before the window opens: a read-only script that recomputes the signal from `prices_relation`, scores the challenger and served bands on `forecast_outcomes`, and refuses to run before the read dates. A test must fail if any price or outcome after `t` enters `rel_t`. The exploratory scripts (`backend/scripts/archive/vol_scaled_band_vs_served.py` and the inline widening reads) are not the instrument.
+
+
+## Amendment 2026-12-21 (disclosed): void by design change
+
+The stale-source guard (`docs/changelog/2026-12-21-stale-source-guard.md`) changes the voted price this read's signal and outcomes are computed from, mid-window. Its own premise is also mostly an artifact: the "market-wide volatility" rise from 11-22 coincides with `aggregator_sync` and `aggregator_csgotrader` unfreezing, and the four live venues show flat volatility across it. The user chose to ship the guard before this read (2026-12-21). **This preregistration is VOID by design change. Do not run the read.** #190 (the serving layer, flag off) should be closed or re-justified against post-guard data.

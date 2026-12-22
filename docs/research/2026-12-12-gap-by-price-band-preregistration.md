@@ -46,3 +46,8 @@ Only a second preregistration: an offline replay of the shift **scoped to cheap 
 ## Instrument
 
 `backend/scripts/cross_market_gap_bands_read.py` (+ `tests/test_cross_market_gap_bands_read.py`): a separate read-only module that imports the frozen #163 instrument, loads its `config.json` and writes nothing. Tests: band assignment at the cutoffs, liquid filter, within-band shuffle, recovered ratio on a planted cheap-only signal, no-signal fails, every bar, refusal on a short window.
+
+
+## Amendment 2026-12-21 (disclosed): voting changed mid-window
+
+The stale-source guard (`docs/changelog/2026-12-21-stale-source-guard.md`) changes the served mid and the scored actuals from its first nightly run after merge (the switch date). The gap feature itself comes from the supply files and is unchanged. The read proceeds as frozen, but it must report the switch date and give the ratio separately for window dates resolved before and after it. A PASS that holds only on one side is INCONCLUSIVE. Chosen by the user on 2026-12-21 over holding the guard until 01-16.
