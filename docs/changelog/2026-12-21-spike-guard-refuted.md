@@ -27,12 +27,19 @@ Interval-score ratio guarded/control; the bar was <= 1.00 at both h=3 and h=7.
 - Relative MAE rises in T1/T2 (h=3 T1 0.135 -> 0.182).
 - **It misses the target case.** T4 relative MAE is about 1,069 in both arms.
   The worst rows are unchanged, e.g. `Sticker Slab | Sand Dune Baja Tour` quoted
-  at $7,441-$14,883 against a $0.03-$0.41 resolution. The absurd quote is
-  persistent in a 1-2 source item, so the trailing reference is itself absurd
-  and nothing looks like a spike. A filter cannot fix a single wrong source.
+  at $7,441-$14,883 against a $0.03-$0.41 resolution. A persistent absurd quote
+  makes the trailing reference itself absurd, so nothing looks like a spike.
+- **Correction (2026-12-22):** many of those absurd quotes were made by the
+  stale guard's first, per-item rule, which this replay ran on. It dropped
+  honest flat quotes on cheap items and left a lone outlier as the price.
+  #195's feed condition removes them (cheap items pushed to >= $1: 821
+  item-days -> 0). So the cause was a voting bug, not item thinness. The
+  refutation stands as measured: the spike guard did not improve bands and did
+  not catch persistent bad quotes.
 
 ## What follows
 
-The bad $100+ prices are a source-depth problem: thin items with one or two
-ask sources. The next step is a live source to replace the frozen youpin feed,
-so thin items gain a real ballot, not another filter on the ballots they have.
+Re-measure the remaining absurd $100+ prices on the feed-condition vote
+before building anything. A live source replacing youpin is not the obvious
+next step: Skinport and CSFloat already arrive through the same csgotrader
+dumps.

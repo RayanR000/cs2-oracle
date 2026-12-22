@@ -130,6 +130,12 @@ MIN_ASKS_TO_DROP_SYNC = 2
 # Fixed before any coverage was computed (docs/specs/2026-12-21-stale-source-
 # guard-design.md). Observations, not calendar days: a gap does not reset it.
 STALE_RUN_DAYS = 8
+# A feed is dead on a day only when at least this share of its items repeat
+# their previous quote. Dead feeds measured exactly 100% (youpin from 09-07,
+# sync and steam_spot to 11-16); live feeds never above ~75% in a full week.
+# Without it, a cheap item honestly flat at $0.03 on a live feed was dropped
+# and a lone live outlier took the price (docs/changelog stale-source guard).
+FEED_FROZEN_SHARE = 0.99
 
 
 def stale_run_days_setting() -> int:
@@ -160,7 +166,8 @@ def stale_lookback_days() -> int:
 
 def stale_ballot_mask(df, run_days: int):
     """Boolean Series over ``df`` (positional): True where the (item, source)
-    quote has sat unchanged for ``run_days`` observations.
+    quote has sat unchanged for ``run_days`` observations AND the source is a
+    dead feed that day (``FEED_FROZEN_SHARE`` of its items unchanged).
 
     ``df`` has ``item_id, date, price, source``. Per (item, source, date) the
     day is *unchanged* when it has exactly one distinct price equal to the
@@ -192,7 +199,17 @@ def stale_ballot_mask(df, run_days: int):
     unchanged = days["nunique"].eq(1) & prev_single & within & days["min"].eq(g["max"].shift(1))
     grp = (~unchanged).astype("int64").groupby([days["item_id"], days["source"]], observed=True).cumsum()
     run = days.groupby([days["item_id"], days["source"], grp], observed=True).cumcount() + 1
-    stale = days.loc[run >= run_days, ["item_id", "source", "date"]]
+    # Feed-level condition: share of the source's items, among those with a
+    # previous observation in range, whose quote repeated that day.
+    has_prev = g["date"].shift(1).notna() & within
+    feed = (
+        pd.DataFrame({"source": days["source"], "date": days["date"], "u": unchanged, "p": has_prev})
+        .groupby(["source", "date"], observed=True)[["u", "p"]]
+        .sum()
+    )
+    dead = feed.index[(feed["p"] > 0) & (feed["u"] >= FEED_FROZEN_SHARE * feed["p"])]
+    dead_key = pd.MultiIndex.from_frame(days[["source", "date"]]).isin(dead)
+    stale = days.loc[(run >= run_days).to_numpy() & dead_key, ["item_id", "source", "date"]]
     if stale.empty:
         return pd.Series(out, index=df.index)
     key = df.loc[has_src, ["item_id", "source", "date"]].reset_index(drop=True)

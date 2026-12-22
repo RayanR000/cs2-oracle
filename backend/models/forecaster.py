@@ -40,6 +40,7 @@ from models.candidate_predictions import apply_centre_policy, centre_champion
 from models.item_parser import (
     BID_SOURCES,
     CONDITIONAL_STEAM_SOURCES,
+    FEED_FROZEN_SHARE,
     MIN_ASKS_TO_DROP_SYNC,
     PHASE_COLLAPSED_SLUG_PATTERNS,
     STEAM_SPOT_SOURCES,
@@ -2299,7 +2300,8 @@ class ItemForecaster:
             ),
             sflag AS (
                 SELECT *, COALESCE(nd = 1 AND lag(nd) OVER w = 1 AND mn = lag(mx) OVER w
-                                   AND date_diff('day', lag(date) OVER w, date) <= {gap_days}, false) AS unchanged
+                                   AND date_diff('day', lag(date) OVER w, date) <= {gap_days}, false) AS unchanged,
+                       COALESCE(date_diff('day', lag(date) OVER w, date) <= {gap_days}, false) AS has_prev
                 FROM sday WINDOW w AS (PARTITION BY item_id, source ORDER BY date)
             ),
             sgrp AS (
@@ -2307,10 +2309,17 @@ class ItemForecaster:
                     PARTITION BY item_id, source ORDER BY date ROWS UNBOUNDED PRECEDING) AS grp
                 FROM sflag
             ),
+            sfeed AS (
+                SELECT source, date,
+                       SUM(CASE WHEN unchanged THEN 1 ELSE 0 END) >= {FEED_FROZEN_SHARE} * SUM(CASE WHEN has_prev THEN 1 ELSE 0 END)
+                       AND SUM(CASE WHEN has_prev THEN 1 ELSE 0 END) > 0 AS dead
+                FROM sflag GROUP BY source, date
+            ),
             srun AS (
-                SELECT item_id, source, date,
-                       row_number() OVER (PARTITION BY item_id, source, grp ORDER BY date) >= {run_days} AS stale
-                FROM sgrp
+                SELECT g.item_id, g.source, g.date,
+                       row_number() OVER (PARTITION BY g.item_id, g.source, g.grp ORDER BY g.date) >= {run_days}
+                       AND f.dead AS stale
+                FROM sgrp g JOIN sfeed f ON g.source = f.source AND g.date = f.date
             ),
             flagged AS (
                 SELECT s.*, COALESCE(r.stale, false) AS stale
@@ -4958,6 +4967,7 @@ class ItemForecaster:
             [
                 f"v={self.VOTED_CACHE_VERSION}",
                 f"stale_run_days={stale_run_days_setting()}",
+                f"feed_frozen_share={FEED_FROZEN_SHARE}",
                 f"cutoff={cutoff}",
                 # Without this a replay reuses the live frame, which holds every
                 # row after the anchor -- the leak the upper bound exists to stop.
