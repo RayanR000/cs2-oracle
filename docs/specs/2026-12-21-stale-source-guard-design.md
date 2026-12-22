@@ -75,6 +75,16 @@ rule proves too costly.
      only by csfloat, sync or youpin), which would have shrunk the served
      universe and made their forecasts unresolvable against the backtest's
      10% resolution gate. Those item-days vote exactly as before.
+   - **Amended 2026-12-21 after the first replay (feed condition):** a run
+     alone does not make a ballot stale. Its source must also be a dead feed
+     that day: at least `FEED_FROZEN_SHARE = 0.99` of the source's items
+     (among those with a previous observation within 7 days) repeat their
+     quote. Dead feeds measured exactly 100% unchanged (youpin from 09-07,
+     sync and steam_spot to 11-16); live feeds never above ~75% in a full
+     week. Without it, a cheap item honestly flat at $0.03 on five live
+     venues lost all five ballots to the run rule, and a lone wiggling
+     outlier (Skinport $4.77) took the price. The replay is re-run on a new
+     frozen config (`stale-source-guard-v2-2026-12-21`).
 2. **Both voting paths.** Implement in the pandas reference
    (`_apply_multi_source_voting`) and in the SQL path
    (`_multi_source_voting_sql`), with parity and boundary tests in
