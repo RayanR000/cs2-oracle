@@ -1,10 +1,10 @@
 # Frozen ask feeds stop voting in the price (stale-source guard)
 
 2026-12-21. Spec: `docs/specs/2026-12-21-stale-source-guard-design.md`.
-Replay: `docs/research/artifacts/stale-source-guard-v2-2026-12-21/` (config
-frozen before the run in `fc72aa4`). It supersedes
-`docs/research/artifacts/stale-source-guard-2026-12-21/`, which measured the
-per-item rule before the feed condition below.
+Replay: `docs/research/artifacts/stale-source-guard-v3-2026-12-22/` (config
+frozen before the run in `e4a3c8c`). It supersedes `...-v2-2026-12-21/` (all-stale
+item-days still voting) and `...-2026-12-21/` (the per-item rule before the
+feed condition).
 
 ## What was wrong
 
@@ -41,11 +41,13 @@ yardstick. Frozen feeds had been voting in it for months:
   - Stale ballots are dropped wherever the (item, date) keeps a live ballot.
   - The rule runs in both voting paths, held equal by `tests/test_sql_voting.py`.
   - `source IS NULL` is exempt.
-- **Amended during implementation:** a group whose ballots are all stale keeps
-  voting as before. Dropping it removed 5.9% of >=$1 item-days (items quoted
-  only by csfloat, sync or youpin), which would have shrunk the served
-  universe and pushed their forecasts past the backtest's 10% resolution gate.
-  Those item-days still carry a flat or frozen price, as they did before.
+- **Item-days priced only by dead feeds get no price.** Under the first,
+  per-item rule that would have removed 5.9% of >=$1 item-days, so such groups
+  kept voting for a while. Under the feed condition it is 0.48% (387 of 80,876
+  item-days over 10-01..12-20, 22 items, all youpin and/or sync, 79 of them at
+  >= $100), so they drop out: a frozen quote such as youpin's $14,883 for a
+  $0.03 slab never prices an item. The scoring tests' archives (one flat
+  source) now run with the guard off, since they look exactly like a dead feed.
 - **Amended after the first replay (the feed condition):** the run alone was
   the first rule, and it was wrong for cheap items. A sticker honestly flat at
   $0.03 on five live venues lost all five ballots to it, and a lone wiggling
@@ -83,13 +85,18 @@ Setup:
 
 | h | n/arm | coverage control -> guarded | interval score ratio [95% block CI] |
 |---|---|---|---|
-| 3 | 12,713 | 70.7% -> **81.1%** | **0.775** [0.713, 0.857] |
-| 7 | 10,199 | 83.5% -> 86.3% | **0.956** [0.921, 0.982] |
+| 3 | 12,635 | 70.7% -> **81.2%** | **0.643** [0.437, 0.845] |
+| 7 | 10,199 | 83.5% -> 86.4% | **0.956** [0.921, 0.981] |
 
 **Verdict: PASS at both horizons.**
 
-The first rule's replay passed by a similar margin (0.757 / 0.947); it is kept
-in the superseded artifact directory with its pre-review run.
+**Read the h=3 point estimate with care.** One row dominates it: the control
+arm's `Sticker Slab | Quality Control (Holo)` on 12-08 (quoted $31.64, resolved
+$122.86) carries an interval score of 1,204, about a fifth of the control arm's
+h=3 total. Without the 0.1% of rows with the largest arm difference the ratio
+is **0.790**; the median row's ratio is **0.966**. h=7 is not affected. The
+earlier rules' replays passed by similar margins (v2 0.775 / 0.956, first rule
+0.757 / 0.947); they are kept in the superseded artifact directories.
 
 ### Secondary read: the old yardstick (declared before the run)
 
@@ -99,8 +106,12 @@ So both arms were also scored on **control-voted** outcomes
 
 | h | coverage control -> guarded | interval score ratio [95% block CI] |
 |---|---|---|
-| 3 | 81.9% -> 75.5% | 1.194 [1.118, 1.282] |
-| 7 | 87.5% -> 86.4% | 1.030 [0.986, 1.055] |
+| 3 | 81.9% -> 75.3% | 1.336 [1.050, 1.632] |
+| 7 | 87.5% -> 86.5% | 1.028 [0.985, 1.054] |
+
+The h=3 figure here is also inflated by sticker slabs, e.g. `Pungent Comms`
+resolving at a $13.10 control-voted quote against a $1.24 guarded price; the
+median row's ratio is 1.005.
 
 Each model wins on the price basis it was trained on. Most of the bar's gain
 is the yardstick changing, not better forecasting. **This is a data
@@ -112,19 +123,20 @@ and claims no accuracy gain.
 
 **Verdict: ship, with a retrain at merge (below).**
 
-- At h=3 every tier improves: interval-score ratio 0.79 / 0.70 / 0.75 / 0.91
-  for T1-T4, with coverage 80-87%.
+- At h=3 coverage reaches 80-87% in every tier; interval-score ratio 0.81 /
+  0.69 / 0.25 / 0.90 for T1-T4 (T3 is the one-row effect above).
 - At h=7 the guarded band over-covers (86.3% against 80%). Recalibration
   after the live retrain should narrow it. That is a calibration level, not a
   reason to hold the fix.
 
 **Disclosures:**
 
-- The pooled relative MAE is not interpretable. A few $100+ rows resolve to
-  near-zero prices in both arms (T4 relative MAE about 1,027 in both), which
-  dominates the mean. By tier, relative MAE falls at h=3 (T1 0.060 -> 0.043,
-  T2 0.140 -> 0.131, T3 0.057 -> 0.039) and at h=7 (by 0.006-0.008). The bar
-  uses interval score over the served quote, which those rows do not dominate.
+- Relative MAE is now interpretable: the $100+ rows that resolved to near-zero
+  prices (T4 relative MAE about 1,027 under the earlier rules) are gone, T4 is
+  0.272 -> 0.250 at h=3. It falls in every tier at both horizons (pooled h=3
+  0.082 -> 0.065, h=7 0.060 -> 0.053).
+- Newly listed sticker slabs dominate what remains of the tail at both
+  yardsticks: thin items whose venues disagree by multiples.
 - This is one training anchor and a 5-week test window. The live read is the
   site's coverage after the first full retrain.
 - The rule was changed after its first replay, which is a forking path. The
