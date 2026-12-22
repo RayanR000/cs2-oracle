@@ -1,5 +1,7 @@
 # Spike guard in price voting: design (small change)
 
+**Status: refuted, not shipped** (`docs/changelog/2026-12-21-spike-guard-refuted.md`).
+
 2026-12-21. Approach chosen by the user (option A). Stacked on the stale-source
 guard (`docs/specs/2026-12-21-stale-source-guard-design.md`).
 
