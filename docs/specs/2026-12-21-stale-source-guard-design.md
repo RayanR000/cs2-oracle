@@ -85,6 +85,12 @@ rule proves too costly.
      venues lost all five ballots to the run rule, and a lone wiggling
      outlier (Skinport $4.77) took the price. The replay is re-run on a new
      frozen config (`stale-source-guard-v2-2026-12-21`).
+   - **Amended 2026-12-22 (all-stale groups drop out again):** under the feed
+     condition, item-days priced only by dead feeds are 0.48% of >=$1
+     item-days (22 items, all youpin/sync), not 5.9%. They now get no price,
+     as the original design said, so a frozen quote such as youpin's $14,883
+     for a $0.03 slab never prices an item. Re-run on
+     `stale-source-guard-v3-2026-12-22`.
 2. **Both voting paths.** Implement in the pandas reference
    (`_apply_multi_source_voting`) and in the SQL path
    (`_multi_source_voting_sql`), with parity and boundary tests in
