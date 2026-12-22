@@ -271,3 +271,20 @@ def test_sql_all_stale_group_keeps_its_ballots(monkeypatch):
     assert len(actual) == 14
     pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
     assert (actual["n_ask_sources"] == 2).all()
+
+
+def test_sql_matches_pandas_on_a_flat_item_within_a_live_feed(monkeypatch):
+    """One item flat on a feed that moves elsewhere: neither path calls it stale."""
+    monkeypatch.setenv("STALE_RUN_DAYS", "8")
+    rows = []
+    for d in range(25):
+        day = (pd.Timestamp("2026-10-01") + pd.Timedelta(days=d)).date()
+        for src in ("aggregator_buff163", "aggregator_csfloat", "aggregator_csmoney"):
+            rows.append(("sticker", day, 0.03, 1.0, src))
+            rows.append(("mover", day, 20.0 + 0.1 * d, 1.0, src))
+        rows.append(("sticker", day, 4.77 - 0.01 * (d % 2), 1.0, "aggregator_skinport"))
+    df = pd.DataFrame(rows, columns=["item_id", "date", "price", "volume", "source"])
+    sql = _canon(_sql_vote(df))
+    pdv = _canon(ItemForecaster._apply_multi_source_voting(df))
+    pd.testing.assert_frame_equal(sql, pdv, check_dtype=False)
+    assert (sql[sql["item_id"] == "sticker"]["price"] < 0.1).all()

@@ -193,3 +193,46 @@ def test_load_voted_prices_window_edge_with_gappy_frozen_feed(tmp_path, monkeypa
         edge = load_voted_prices(archive, ["ak"], start, date(2026, 10, 28), max_span_days=0)
         want = full[full["date"] >= start].reset_index(drop=True)
         pd.testing.assert_frame_equal(edge.reset_index(drop=True), want)
+
+
+def _feed(n_days, flat_items, moving_items, source="aggregator_csfloat"):
+    """One feed quoting some items flat and some moving every day."""
+    rows = []
+    for d in range(1, n_days + 1):
+        day = D0 + timedelta(days=d - 1)
+        for it in flat_items:
+            rows.append((it, day, 0.03, 1.0, source))
+        for k, it in enumerate(moving_items):
+            rows.append((it, day, 10.0 + k + 0.01 * d, 1.0, source))
+    return pd.DataFrame(rows, columns=["item_id", "date", "price", "volume", "source"])
+
+
+def test_flat_item_on_a_live_feed_is_not_stale():
+    """A $0.03 sticker sits at $0.03 for weeks; its feed still moves on other
+    items, so the quote is honest, not frozen."""
+    df = _feed(20, ["sticker"], ["m1", "m2"])
+    assert not stale_ballot_mask(df, 8).any()
+
+
+def test_feed_unchanged_on_every_item_is_stale():
+    df = _feed(20, ["sticker", "s2", "s3"], [])
+    out = _unstale(df[df["item_id"] == "sticker"], 8)
+    assert _kept_days(out) == [1, 2, 3, 4, 5, 6, 7]
+    assert stale_ballot_mask(df, 8).sum() == 3 * 13
+
+
+def test_lone_live_outlier_does_not_take_over_a_flat_cheap_item():
+    """Five venues quote $0.03 flat; one lists at ~$4.77 and wiggles. The vote
+    stays at the cheap consensus (the 2026-11 Grim / malbsMd stickers)."""
+    parts = [
+        _feed(20, ["sticker"], ["m1", "m2"], source=s)
+        for s in ("aggregator_buff163", "aggregator_csfloat", "aggregator_csmoney", "aggregator_csgotrader")
+    ]
+    out = []
+    for d in range(1, 21):
+        out.append(("sticker", D0 + timedelta(days=d - 1), 4.77 - 0.01 * (d % 2), 1.0, "aggregator_skinport"))
+    parts.append(pd.DataFrame(out, columns=["item_id", "date", "price", "volume", "source"]))
+    df = pd.concat(parts, ignore_index=True)
+    voted = ItemForecaster._apply_multi_source_voting(df)
+    s = voted[voted["item_id"] == "sticker"]["price"]
+    assert (s < 0.1).all()
