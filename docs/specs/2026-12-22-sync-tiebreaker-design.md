@@ -1,5 +1,7 @@
 # Sync tiebreaker (2026-12-22)
 
+**Status: refuted, not shipped** (replay FAIL at h=7; see `docs/changelog/2026-12-22-sync-tiebreaker-null.md`).
+
 ## Problem
 
 After the stale-source guard (#195), the absurd $100+ voted prices remain. Measured on
