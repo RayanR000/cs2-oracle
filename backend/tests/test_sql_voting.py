@@ -255,9 +255,9 @@ def test_sql_stale_guard_boundary_cases(monkeypatch):
     assert 25 in youpin_days and 26 in youpin_days and 30 in youpin_days
 
 
-def test_sql_all_stale_group_keeps_its_ballots(monkeypatch):
-    """No live ballot left: the flat quotes keep voting, in both paths. A
-    frozen bid (excluded anyway) must not count as the live ballot."""
+def test_sql_all_stale_group_drops_out(monkeypatch):
+    """No live ballot left: the item-day gets no price, in both paths. A frozen
+    bid (excluded anyway) must not count as the live ballot."""
     monkeypatch.delenv("STALE_RUN_DAYS", raising=False)
     d = lambda k: (pd.Timestamp("2026-10-01") + pd.Timedelta(days=k - 1)).date()  # noqa: E731
     rows = []
@@ -268,8 +268,8 @@ def test_sql_all_stale_group_keeps_its_ballots(monkeypatch):
     df = pd.DataFrame(rows, columns=["item_id", "date", "price", "volume", "source"])
     expected = _canon(ItemForecaster._apply_multi_source_voting(df.copy()))
     actual = _canon(_sql_vote(df))
-    assert len(actual) == 14
     pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+    assert len(actual) == 7  # days 1-7; from day 8 both quotes are stale
     assert (actual["n_ask_sources"] == 2).all()
 
 

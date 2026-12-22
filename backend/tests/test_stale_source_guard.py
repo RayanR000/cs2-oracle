@@ -138,15 +138,16 @@ def test_stale_ballot_dropped_when_a_live_one_votes():
     assert len(out[out["source"] == "aggregator_buff163"]) == 10
 
 
-def test_all_stale_group_keeps_its_ballots():
-    """An item whose only quotes are flat keeps voting as before: dropping it
-    removed 5.9% of >=$1 item-days (Oct-Dec 2026) and left their forecasts
-    unresolvable. A stale ballot never outvotes a live one; it is not deleted
-    where nothing live exists."""
+def test_all_stale_group_drops_out():
+    """An item-day priced only by dead feeds gets no price: a frozen quote is
+    not a market price. Under the feed condition this is 0.48% of >=$1
+    item-days (Oct-Dec 2026, 22 items, all youpin/sync); the first, per-item
+    rule would have made it 5.9%, which is why it once kept voting."""
     a = _rows([(d, 100.0) for d in range(1, 11)])
     b = _rows([(d, 30.0) for d in range(1, 11)], source="aggregator_sync")
     out = drop_stale_ballots(pd.concat([a, b], ignore_index=True), run_days=8)
-    assert len(out) == 20
+    assert _kept_days(out) == [1, 2, 3, 4, 5, 6, 7]
+    assert len(out) == 14
 
 
 def test_gap_wider_than_seven_days_breaks_the_run():

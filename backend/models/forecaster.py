@@ -2284,8 +2284,8 @@ class ItemForecaster:
         cond = _in_list(CONDITIONAL_STEAM_SOURCES)
         # Stale-ballot guard, as `drop_stale_ballots`: per (item, source) the
         # run of consecutive observations whose single price repeats the
-        # previous observation's single price; a stale ballot is dropped only
-        # where its (item, date) keeps a live one. It runs after the source
+        # previous observation's single price, on a source that is a dead feed
+        # that day; every stale ballot is dropped. It runs after the source
         # exclusion, as in pandas, so a bid never counts as the live ballot.
         # `rows_sql` appears exactly once because the training read binds a
         # `?` inside it.
@@ -2326,11 +2326,9 @@ class ItemForecaster:
                 FROM src0 s LEFT JOIN srun r
                   ON s.item_id = r.item_id AND s.source = r.source AND s.date = r.date
             ),
-            live_groups AS (SELECT DISTINCT item_id, date FROM flagged WHERE NOT stale),
             src AS (
-                SELECT f.item_id, f.date, f.price, f.volume, f.source, f.is_cond
-                FROM flagged f LEFT JOIN live_groups g USING (item_id, date)
-                WHERE NOT (f.stale AND g.item_id IS NOT NULL)
+                SELECT item_id, date, price, volume, source, is_cond
+                FROM flagged WHERE NOT stale
             ),"""
             src_name = "src0"
         else:

@@ -219,25 +219,18 @@ def stale_ballot_mask(df, run_days: int):
 
 
 def drop_stale_ballots(df, run_days: int):
-    """Drop stale ballots from every (item, date) group that keeps a live one.
+    """Drop every stale ballot (``stale_ballot_mask``).
 
-    A stale ballot never outvotes a live one, but a group whose ballots are all
-    stale keeps them: deleting those removed 5.9% of >=$1 item-days on the
-    2026-10..12 archive (single flat feeds: csfloat-, sync- or youpin-only) and
-    left their forecasts unresolvable. Held equal to the SQL path in
-    ``ItemForecaster._multi_source_voting_sql``.
+    An item-day priced only by dead feeds gets no price: a frozen quote is not
+    a market price. Under the feed condition that is 0.48% of >=$1 item-days
+    (2026-10..12, 22 items, all youpin/sync). The first, per-item rule made it
+    5.9%, which is why such groups once kept voting. Held equal to the SQL path
+    in ``ItemForecaster._multi_source_voting_sql``.
     """
     stale = stale_ballot_mask(df, run_days).to_numpy()
     if not stale.any():
         return df
-    live_groups = df.loc[~stale, ["item_id", "date"]].drop_duplicates()
-    in_live = (
-        df[["item_id", "date"]]
-        .merge(live_groups, how="left", on=["item_id", "date"], indicator=True)["_merge"]
-        .eq("both")
-        .to_numpy()
-    )
-    return df[~(stale & in_live)]
+    return df[~stale]
 
 
 def bid_sources_sql_filter(column: str = "source") -> str:
