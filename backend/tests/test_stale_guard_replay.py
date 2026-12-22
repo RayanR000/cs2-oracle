@@ -79,3 +79,22 @@ def test_secondary_yardstick_writes_its_own_file():
 
     assert result_name("guarded") == "result.json"  # the preregistered read
     assert result_name("control") == "result_control_yardstick.json"
+
+
+def test_yardstick_env_carries_every_arm_flag():
+    """A spike-guard replay's yardstick must vote with SPIKE_GUARD too, not
+    only STALE_RUN_DAYS."""
+    from scripts.stale_guard_replay import yardstick_env
+
+    cfg = {"arms": {"guarded": {"STALE_RUN_DAYS": "8", "SPIKE_GUARD": "1"}}}
+    assert yardstick_env(cfg, "guarded") == {"STALE_RUN_DAYS": "8", "SPIKE_GUARD": "1"}
+
+
+def test_config_path_follows_replay_config_env(monkeypatch, tmp_path):
+    from scripts.stale_guard_replay import CONFIG, config_path
+
+    monkeypatch.delenv("REPLAY_CONFIG", raising=False)
+    assert config_path() == CONFIG
+    other = tmp_path / "config.json"
+    monkeypatch.setenv("REPLAY_CONFIG", str(other))
+    assert config_path() == other

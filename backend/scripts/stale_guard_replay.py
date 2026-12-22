@@ -50,8 +50,20 @@ PRODUCTION_ENV = {
 }
 
 
-def load_config(path: Path = CONFIG) -> dict:
-    return json.loads(path.read_text())
+def config_path() -> Path:
+    """The frozen protocol to run: ``REPLAY_CONFIG`` names another replay's
+    config (the spike guard reuses this instrument), else the stale guard's."""
+    return Path(os.environ["REPLAY_CONFIG"]) if os.environ.get("REPLAY_CONFIG") else CONFIG
+
+
+def load_config(path: Path | None = None) -> dict:
+    return json.loads((path or config_path()).read_text())
+
+
+def yardstick_env(cfg: dict, yardstick: str) -> dict:
+    """Every voting flag of the yardstick arm, so outcomes vote exactly as
+    that arm does."""
+    return dict(cfg["arms"][yardstick])
 
 
 def arm_env(cfg: dict, arm: str, model_dir: str) -> dict:
@@ -222,7 +234,7 @@ def outcomes_frame(cfg: dict, yardstick: str = "guarded") -> pd.DataFrame:
     control yardstick is the secondary read the review asked for (each arm
     then scores on a basis only one of them quoted from)."""
     os.environ.pop("REPLAY_ANCHOR", None)
-    os.environ["STALE_RUN_DAYS"] = cfg["arms"][yardstick]["STALE_RUN_DAYS"]
+    os.environ.update(yardstick_env(cfg, yardstick))
     os.environ["VOTED_CACHE"] = "0"
     from models.forecaster import ItemForecaster
 
@@ -253,7 +265,7 @@ def score_leg(out_dir: str, yardstick: str = "guarded") -> int:
     result = score(paired, cfg)
     result["data_commit"] = cfg["data"]["commit"]
     result["yardstick"] = yardstick
-    dest = CONFIG.parent / result_name(yardstick)
+    dest = config_path().parent / result_name(yardstick)
     dest.write_text(json.dumps(result, indent=2, default=float))
     print(json.dumps(result["verdict"]), "ship=", result["ship"])
     return 0
