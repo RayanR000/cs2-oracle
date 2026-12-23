@@ -1,0 +1,10 @@
+h=14: 20 window dates
+coverage  model 58.8%  served 71.9%  multiplier 68.7%
+width     model 0.185  served 0.223
+score ratio vs served     1.153  90% CI [0.906, 1.260]
+score ratio vs multiplier 1.182  90% CI [0.946, 1.299]
+tier gap G = -20.3pp; model coverage by tier 1: 64.0%, 2: 46.2%, 3: 43.7%
+placebo (shuffled-offset score / multiplier score) = 1.262 (must exceed 1)
+verdict: REPORT_ONLY
+score ratio vs LightGBM arm 1.074  90% CI [1.038, 1.214]
+challenger verdict: REPORT_ONLY
