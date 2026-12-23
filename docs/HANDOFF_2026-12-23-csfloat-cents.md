@@ -1,4 +1,9 @@
-# Handoff 2026-12-23 (late): CSFloat cents fix, replay in flight
+# Handoff 2026-12-23 (late): CSFloat cents fix, replay FAILED
+
+**Outcome:** scored once, **FAIL** (h=3 1.006 PASS, h=7 1.018 FAIL, h=14 1.023 FAIL, h=30
+0.996 PASS). Recorded in `docs/changelog/2026-12-23-csfloat-cents-replay-fail.md` and
+`experiment_log.csv`. `CSFLOAT_CENTS_FIX` is now opt-in (off by default), so merging changes
+nothing in production and needs no retrain. Any amendment is a new preregistration.
 
 Adds to `docs/HANDOFF_2026-12-23.md` (#203), which is still the main handoff. This covers only
 the training-data audit and the fix that came out of it.
@@ -32,10 +37,9 @@ Worktree `../wt-csfloat-cents`. Data is `cs2-oracle-data@d82052f`, extracted int
 | train fixed (`guarded`) | **done**. Corrupt filter flagged **100** items, feature matrix 1,210,329 rows |
 | serve control | **done**, 13/13 anchors, `replay-run/served/served_control.parquet` |
 | serve fixed | **done**, 13/13 anchors, `replay-run/served/served_guarded.parquet` |
-| score | **not started: the only step left** (run once) |
+| score | **done, FAIL**: `result.json` next to the config. Do not rerun |
 
-Training and serving are done and kept. **Don't retrain and don't re-serve. Run only the last
-(score) command below.** From `wt-csfloat-cents/backend`:
+All legs are done. **Don't rerun any of them.** The commands are kept for the record. From `wt-csfloat-cents/backend`:
 
 ```
 W=$(cd .. && pwd); export REPLAY_CONFIG=$W/docs/research/artifacts/csfloat-cents-2026-12-23/config.json
