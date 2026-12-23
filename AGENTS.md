@@ -45,6 +45,7 @@ never a direction. **There is no API** since Phase 4 PR 5 (`docs/changelog/2026-
 Backend, from `backend/`, through the venv (`venv/bin/python`, Python 3.13 locally / 3.11 in CI):
 
 - `venv/bin/python -m pytest tests/test_<name>.py -q` — targeted run.
+- `scripts/smoke_retrain.sh` — 30-100 s one-horizon screening retrain into a scratch model dir (`HORIZONS=7` to pick). For comparing a change against a control run through the same script only; its q_hat, coverage and skill verdicts are not quotable.
 - `venv/bin/python -m pytest tests/ -q` — full suite (201 modules, ~2,280 tests collected as of 2026-12-09). It used to take
   ~45s and to hit **production** on the way: `tests/test_price_history.py` had no test
   functions at all, just module-level code that opened a prod session and made five live

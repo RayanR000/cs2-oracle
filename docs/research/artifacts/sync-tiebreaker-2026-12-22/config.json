@@ -1,0 +1,76 @@
+{
+  "frozen_at": "2026-12-22",
+  "spec": "docs/specs/2026-12-22-sync-tiebreaker-design.md",
+  "data": {
+    "repo": "cs2-oracle-data",
+    "commit": "451a1c600a48a6009b8eeebfd67b7028aeb833a4",
+    "note": "same archive snapshot as the stale-source-guard v3 replay, so the control arm reproduces that replay's guarded arm"
+  },
+  "arms": {
+    "control": {
+      "STALE_RUN_DAYS": "8",
+      "SYNC_TIEBREAK_RATIO": "0"
+    },
+    "guarded": {
+      "STALE_RUN_DAYS": "8",
+      "SYNC_TIEBREAK_RATIO": "3"
+    }
+  },
+  "train": {
+    "REPLAY_ANCHOR": "2026-11-01",
+    "mode": "--train-only",
+    "FORCE_RETRAIN": "1",
+    "TRAIN_HORIZONS": "3,7",
+    "env_from": ".github/workflows/price-forecast.yml forecast step",
+    "seed_artifact": "the v3 stale-guard replay's guarded artifact copied into both arm dirs, so both reuse identical tuned_params (no per-arm HP search)"
+  },
+  "serve_anchors": [
+    "2026-11-02",
+    "2026-11-05",
+    "2026-11-08",
+    "2026-11-11",
+    "2026-11-14",
+    "2026-11-17",
+    "2026-11-20",
+    "2026-11-23",
+    "2026-11-26",
+    "2026-11-29",
+    "2026-12-02",
+    "2026-12-05",
+    "2026-12-08"
+  ],
+  "horizons": [
+    3,
+    7
+  ],
+  "scoring": {
+    "cohort": "current_price >= 1.0, items served by both arms at the anchor",
+    "yardstick": "tiebreaker voting (STALE_RUN_DAYS=8, SYNC_TIEBREAK_RATIO=3) for both arms; replay_serving._resolve(after=anchor)",
+    "interval_score_alpha": 0.2,
+    "interval_score_basis": "divided by current_price",
+    "rel_mae": "|mid-realised|/realised",
+    "tiers_usd": [
+      1,
+      5,
+      20,
+      100
+    ],
+    "bootstrap": {
+      "resamples": 2000,
+      "seed": 20261221,
+      "unit": "moving block over anchors",
+      "block_anchors": {
+        "3": 1,
+        "7": 3
+      }
+    }
+  },
+  "ship_bar": "tiebreaker/control mean interval-score ratio <= 1.00 at BOTH h=3 and h=7 (point estimate); CI, coverage gap to 80% and per-tier figures reported either way",
+  "run_once": true,
+  "rule": "aggregator_sync keeps voting when exactly 2 other ask sources vote and max/min of their quotes > 3.0; otherwise the existing stand-down",
+  "secondary_reads": {
+    "control_yardstick": "both arms scored on control-voted outcomes (SYNC_TIEBREAK_RATIO=0); declared before the run, reported either way, decides framing (skill vs correctness) not the verdict",
+    "tiers": "per-tier cells, T4 (>=$100) in particular, reported either way; not the verdict"
+  },
+  "arm_names_note": "the instrument (scripts/stale_guard_replay.py) hardcodes the arm names; 'guarded' is the tiebreaker arm, 'control' is main as merged (#195)"
+}
