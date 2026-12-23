@@ -282,6 +282,18 @@ jobs:
         working-directory: ./backend
         run: python scripts/run_papertrade.py --archive-dir ../archive/price-archive
 
+      # Private log of 7-day item ratings (rank against the market), appended to
+      # price-archive/ops/item_ratings/ and carried by the push below. Nothing serves it, and it
+      # reads the forecasts this run wrote without changing them. First write wins, and a missed
+      # day is never filled in, so a rerun is safe. continue-on-error: it must never block the forecast.
+      # docs/research/2026-12-23-skin-ratings-preregistration.md
+      - name: Item ratings (private log)
+        if: steps.mode.outputs.mode != 'train-only'
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: ./backend
+        run: python scripts/item_ratings.py --archive-dir ../archive/price-archive
+
       # forecast_prices.py writes the item_forecasts Parquet mirror into the
       # ephemeral archive/ checkout, so without this step every CI run's mirror
       # write is discarded at teardown. That is why item_forecasts.parquet
