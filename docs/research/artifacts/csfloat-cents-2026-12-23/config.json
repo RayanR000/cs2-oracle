@@ -1,0 +1,59 @@
+{
+  "frozen_at": "2026-12-23",
+  "spec": "docs/research/2026-12-23-csfloat-cents-replay-preregistration.md",
+  "data": {
+    "repo": "cs2-oracle-data",
+    "commit": "d82052f"
+  },
+  "arms": {
+    "control": {
+      "STALE_RUN_DAYS": "8",
+      "CSFLOAT_CENTS_FIX": "0"
+    },
+    "guarded": {
+      "STALE_RUN_DAYS": "8",
+      "CSFLOAT_CENTS_FIX": "1"
+    }
+  },
+  "train": {
+    "REPLAY_ANCHOR": "2026-11-01",
+    "mode": "--train-only",
+    "FORCE_RETRAIN": "1",
+    "TRAIN_HORIZONS": "3,7,14,30",
+    "env_from": ".github/workflows/price-forecast.yml forecast step",
+    "seed_artifact": "cs2-oracle/backend/models/saved_models (Sept 2026), engineered_data.parquet excluded, copied into both arm dirs so both reuse identical tuned_params"
+  },
+  "serve_anchors": [
+    "2026-11-02",
+    "2026-11-05",
+    "2026-11-08",
+    "2026-11-11",
+    "2026-11-14",
+    "2026-11-17",
+    "2026-11-20",
+    "2026-11-23",
+    "2026-11-26",
+    "2026-11-29",
+    "2026-12-02",
+    "2026-12-05",
+    "2026-12-08"
+  ],
+  "horizons": [3, 7, 14, 30],
+  "scoring": {
+    "cohort": "current_price >= 1.0, items served by both arms at the anchor; an (anchor, h) whose target is past the data end resolves to no outcome and drops (h=30 scores anchors 11-02..11-20)",
+    "yardstick": "fixed voting (CSFLOAT_CENTS_FIX=1) for both arms; replay_serving._resolve(after=anchor)",
+    "interval_score_alpha": 0.2,
+    "interval_score_basis": "divided by current_price",
+    "rel_mae": "|mid-realised|/realised",
+    "tiers_usd": [1, 5, 20, 100],
+    "bootstrap": {
+      "resamples": 2000,
+      "seed": 20261223,
+      "unit": "moving block over anchors",
+      "block_anchors": {"3": 1, "7": 3, "14": 5, "30": 7}
+    }
+  },
+  "ship_ratio_max": 1.01,
+  "ship_bar": "fixed/control mean interval-score ratio (ALL tiers) <= 1.01 at EACH of h=3/7/14/30 (point estimate): a non-inferiority bar, because this corrects wrong data rather than claiming skill. CI, rel-MAE ratio, coverage and per-tier figures reported either way. The h=30 CI spans all 7 anchors in one block and is not informative.",
+  "run_once": true
+}

@@ -1,0 +1,328 @@
+{
+  "plan": "docs/plans/2026-12-23-training-data-audit.md",
+  "frame": {
+    "item_days": 681924,
+    "items": 693
+  },
+  "thresholds": {
+    "2x": {
+      "flip_days": 801,
+      "flip_share_item_days": 0.0011746176993330634,
+      "items_with_flip": 181,
+      "by_year": {
+        "2022": 10,
+        "2023": 117,
+        "2024": 277,
+        "2025": 333,
+        "2026": 64
+      },
+      "top_collections": {
+        "none": 175,
+        "17": 104,
+        "40": 56,
+        "108": 48,
+        "55": 43,
+        "107": 43,
+        "88": 34,
+        "87": 33,
+        "44": 26,
+        "91": 21
+      },
+      "contamination": {
+        "target_h3": 0.003718494656870316,
+        "n_rows_h3": 679845,
+        "target_h7": 0.006531053520078337,
+        "n_rows_h7": 677073,
+        "target_h14": 0.010697358908217821,
+        "n_rows_h14": 672222,
+        "target_h30": 0.018140044227040207,
+        "n_rows_h30": 661134,
+        "features_60d": 0.03260333996163795
+      },
+      "served_effect": [
+        {
+          "horizon": 3,
+          "tier": "T1",
+          "flip_item": false,
+          "n": 10883,
+          "n_items": 651,
+          "coverage": 0.7148764127538363,
+          "median_pct_error": 2.450980392156854
+        },
+        {
+          "horizon": 3,
+          "tier": "T1",
+          "flip_item": true,
+          "n": 1302,
+          "n_items": 72,
+          "coverage": 0.8010752688172043,
+          "median_pct_error": 2.9327907106392797
+        },
+        {
+          "horizon": 3,
+          "tier": "T2",
+          "flip_item": false,
+          "n": 3660,
+          "n_items": 239,
+          "coverage": 0.7368852459016394,
+          "median_pct_error": 2.678003417615918
+        },
+        {
+          "horizon": 3,
+          "tier": "T2",
+          "flip_item": true,
+          "n": 195,
+          "n_items": 11,
+          "coverage": 0.7692307692307693,
+          "median_pct_error": 2.7752909579230125
+        },
+        {
+          "horizon": 3,
+          "tier": "T3",
+          "flip_item": false,
+          "n": 1601,
+          "n_items": 113,
+          "coverage": 0.7988757026858213,
+          "median_pct_error": 2.9436152570480867
+        },
+        {
+          "horizon": 3,
+          "tier": "T3",
+          "flip_item": true,
+          "n": 19,
+          "n_items": 1,
+          "coverage": 0.631578947368421,
+          "median_pct_error": 5.252686032630324
+        },
+        {
+          "horizon": 3,
+          "tier": "T4",
+          "flip_item": false,
+          "n": 697,
+          "n_items": 59,
+          "coverage": 0.667144906743185,
+          "median_pct_error": 4.309635441584534
+        },
+        {
+          "horizon": 3,
+          "tier": "T4",
+          "flip_item": true,
+          "n": 19,
+          "n_items": 1,
+          "coverage": 0.8947368421052632,
+          "median_pct_error": 3.405790162469301
+        },
+        {
+          "horizon": 7,
+          "tier": "T1",
+          "flip_item": false,
+          "n": 7265,
+          "n_items": 528,
+          "coverage": 0.6660701995870613,
+          "median_pct_error": 4.081632653061216
+        },
+        {
+          "horizon": 7,
+          "tier": "T1",
+          "flip_item": true,
+          "n": 1029,
+          "n_items": 71,
+          "coverage": 0.7191448007774538,
+          "median_pct_error": 5.4736842105263115
+        },
+        {
+          "horizon": 7,
+          "tier": "T2",
+          "flip_item": false,
+          "n": 2240,
+          "n_items": 163,
+          "coverage": 0.66875,
+          "median_pct_error": 5.367350342559968
+        },
+        {
+          "horizon": 7,
+          "tier": "T2",
+          "flip_item": true,
+          "n": 151,
+          "n_items": 11,
+          "coverage": 0.5960264900662252,
+          "median_pct_error": 6.19082475580728
+        },
+        {
+          "horizon": 7,
+          "tier": "T3",
+          "flip_item": false,
+          "n": 835,
+          "n_items": 58,
+          "coverage": 0.7544910179640718,
+          "median_pct_error": 5.767441860465126
+        },
+        {
+          "horizon": 7,
+          "tier": "T3",
+          "flip_item": true,
+          "n": 15,
+          "n_items": 1,
+          "coverage": 0.6666666666666666,
+          "median_pct_error": 9.383852691218125
+        },
+        {
+          "horizon": 7,
+          "tier": "T4",
+          "flip_item": false,
+          "n": 15,
+          "n_items": 1,
+          "coverage": 1.0,
+          "median_pct_error": 5.272358854145978
+        },
+        {
+          "horizon": 7,
+          "tier": "T4",
+          "flip_item": true,
+          "n": 15,
+          "n_items": 1,
+          "coverage": 0.4666666666666667,
+          "median_pct_error": 14.966657593903108
+        },
+        {
+          "horizon": 14,
+          "tier": "T1",
+          "flip_item": false,
+          "n": 3852,
+          "n_items": 506,
+          "coverage": 0.7263759086188992,
+          "median_pct_error": 6.086074609753948
+        },
+        {
+          "horizon": 14,
+          "tier": "T1",
+          "flip_item": true,
+          "n": 554,
+          "n_items": 70,
+          "coverage": 0.7635379061371841,
+          "median_pct_error": 7.9070639836866565
+        },
+        {
+          "horizon": 14,
+          "tier": "T2",
+          "flip_item": false,
+          "n": 1181,
+          "n_items": 158,
+          "coverage": 0.6934801016088061,
+          "median_pct_error": 9.188361408882077
+        },
+        {
+          "horizon": 14,
+          "tier": "T2",
+          "flip_item": true,
+          "n": 76,
+          "n_items": 10,
+          "coverage": 0.5394736842105263,
+          "median_pct_error": 14.050370244352322
+        },
+        {
+          "horizon": 14,
+          "tier": "T3",
+          "flip_item": false,
+          "n": 436,
+          "n_items": 57,
+          "coverage": 0.7637614678899083,
+          "median_pct_error": 11.771680515829829
+        },
+        {
+          "horizon": 14,
+          "tier": "T3",
+          "flip_item": true,
+          "n": 8,
+          "n_items": 1,
+          "coverage": 0.375,
+          "median_pct_error": 20.024668229553612
+        },
+        {
+          "horizon": 14,
+          "tier": "T4",
+          "flip_item": false,
+          "n": 8,
+          "n_items": 1,
+          "coverage": 1.0,
+          "median_pct_error": 8.542029405913745
+        },
+        {
+          "horizon": 14,
+          "tier": "T4",
+          "flip_item": true,
+          "n": 8,
+          "n_items": 1,
+          "coverage": 0.0,
+          "median_pct_error": 25.531229901570118
+        }
+      ]
+    },
+    "3x": {
+      "flip_days": 330,
+      "flip_share_item_days": 0.0004839248948563183,
+      "items_with_flip": 85,
+      "by_year": {
+        "2022": 6,
+        "2023": 42,
+        "2024": 146,
+        "2025": 123,
+        "2026": 13
+      },
+      "top_collections": {
+        "17": 49,
+        "none": 47,
+        "88": 31,
+        "87": 27,
+        "91": 21,
+        "108": 19,
+        "55": 17,
+        "107": 17,
+        "70": 13,
+        "40": 12
+      },
+      "contamination": {
+        "target_h3": 0.001590068324397473,
+        "n_rows_h3": 679845,
+        "target_h7": 0.0028770900626668024,
+        "n_rows_h7": 677073,
+        "target_h14": 0.004773720586353913,
+        "n_rows_h14": 672222,
+        "target_h30": 0.00829483886776357,
+        "n_rows_h30": 661134,
+        "features_60d": 0.015136584135475507
+      }
+    },
+    "log5": {
+      "flip_days": 13,
+      "flip_share_item_days": 1.9063707979188296e-05,
+      "items_with_flip": 7,
+      "by_year": {
+        "2024": 11,
+        "2025": 2
+      },
+      "top_collections": {
+        "70": 7,
+        "88": 3,
+        "87": 2,
+        "none": 1
+      },
+      "contamination": {
+        "target_h3": 6.030786429259611e-05,
+        "n_rows_h3": 679845,
+        "target_h7": 9.895535636482329e-05,
+        "n_rows_h7": 677073,
+        "target_h14": 0.0001442975683628325,
+        "n_rows_h14": 672222,
+        "target_h30": 0.00021780758514915283,
+        "n_rows_h30": 661134,
+        "features_60d": 0.0006510989494430464
+      }
+    }
+  },
+  "verdict": {
+    "worst_target_share": 0.018140044227040207,
+    "bar": 0.01,
+    "material": true
+  }
+}
