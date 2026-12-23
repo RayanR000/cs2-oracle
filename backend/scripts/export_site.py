@@ -5,8 +5,13 @@ docs/specs/2026-12-16-public-site-design.md. Reads the ops partitions; writes, i
 
   meta.json       {"forecast_date", "generated_at", "n_items"}
   items.json      [{"id", "name", "tier", "current_price"}]   (search index)
-  item/<id>.json  the item, its "ranges" {"<h>": {"low", "high"}} and "forecast_date"
-  accuracy.json   dollar-basis hit rate by horizon and tier over the last 30 scored dates, plus a weekly series
+  item/<id>.json  the item, its "ranges" {"<h>": {"low", "high", ["low95", "high95"]}} and "forecast_date"
+  accuracy.json   dollar-basis hit rate by horizon and tier over the last 30 scored dates, plus a weekly series,
+                  and the walk-forward hit rate of the 95% range ("by_tier_95")
+
+The 95% range is display-side: the served 80% band widened in log space about its geometric centre by a
+per-(horizon, tier) factor fitted on outcomes already resolved. No model change.
+docs/changelog/2026-12-23-site-95-range.md.
 
 Only served items at or above $1. Ranges carry low and high only: no mid, no direction (a range forecaster,
 docs/changelog/2026-08-15-cs2-oracle-is-a-range-forecaster.md). The output is swapped in whole, so a failed
@@ -27,6 +32,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -37,9 +43,87 @@ from models import serve_universe
 TIERS = (1, 2, 3, 4, 5)
 HORIZONS = (3, 7, 14, 30)
 
+# The 95% range. WIDE_FIT_Q is above 0.95 on purpose: the factor is fitted on outcomes that resolved
+# before the forecast date, so it lags a widening market by about a week. Chosen on the 2026-10/11
+# scored dates (walk-forward coverage 0.957/0.944/0.952 at h=3/7/14 with 0.97, against 0.930/0.913/0.922
+# with 0.95) and checked on 2026-12 (0.972/0.959/0.965).
+WIDE_NOMINAL = 0.95
+WIDE_FIT_Q = 0.97
+WIDE_WINDOW_DATES = 30
+WIDE_MIN_ROWS = 200
+# First forecast date the 95% range was published. Its hit rate before this date is a replay of the
+# same walk-forward rule on past forecasts, and the site says so.
+WIDE_LIVE_FROM = "2026-12-23"
+
 
 def _day(v) -> date:
     return pd.Timestamp(v).date()
+
+
+def widen(lo, hi, k):
+    """The band [lo, hi] scaled by k in log space about its geometric centre (k = 1 returns it)."""
+    lo, hi = np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)
+    c = np.sqrt(lo * hi)
+    out = c * (lo / c) ** k, c * (hi / c) ** k
+    return (float(out[0]), float(out[1])) if out[0].ndim == 0 else out
+
+
+def _outcome_rows(read: Callable[[str], list]) -> list:
+    return read(
+        "SELECT o.forecast_date, o.horizon_days, o.current_price, o.predicted_price_low, "
+        "o.predicted_price_high, o.actual_price "
+        f"FROM forecast_outcomes o JOIN items i ON i.id = o.item_id AND {serve_universe.established_sql('i')} "
+        "WHERE o.actual_price IS NOT NULL AND o.current_price >= 1 "
+        "AND o.predicted_price_low IS NOT NULL AND o.predicted_price_high IS NOT NULL"
+    )
+
+
+def outcome_frame(rows) -> pd.DataFrame:
+    """Scored rows: fd, h, px, lo, hi, y, tier, resolved (fd + h), s (log distance from the band centre
+    in band half-widths; NaN where the band or the actual price is not positive), hit (80% band)."""
+    df = pd.DataFrame(rows, columns=["fd", "h", "px", "lo", "hi", "y"])
+    if df.empty:
+        return df.assign(tier=[], resolved=[], s=[], hit=[])
+    df["fd"] = [_day(v) for v in df["fd"]]
+    df = df[[excluded_forecast_date(v) is None for v in df["fd"]]].copy()
+    df["h"] = df["h"].astype(int)
+    df["tier"] = [price_tier(float(p)) for p in df["px"]]
+    df["resolved"] = [d + pd.Timedelta(days=int(h)) for d, h in zip(df["fd"], df["h"], strict=True)]
+    df["resolved"] = [_day(v) for v in df["resolved"]]
+    ok = (df["lo"] > 0) & (df["hi"] > df["lo"]) & (df["y"] > 0)
+    c = np.sqrt(df["lo"].where(ok) * df["hi"].where(ok))
+    df["s"] = np.abs(np.log(df["y"].where(ok) / c)) / np.log(df["hi"].where(ok) / c)
+    df["hit"] = (df["y"] >= df["lo"]) & (df["y"] <= df["hi"])
+    return df
+
+
+def _wide_k(s: np.ndarray) -> float:
+    """Finite-sample WIDE_FIT_Q quantile of the scores, never below 1 (never narrower than the 80% band)."""
+    n = len(s)
+    q = min(1.0, np.ceil((n + 1) * WIDE_FIT_Q) / n)
+    return max(1.0, float(np.quantile(s, q, method="higher")))
+
+
+def wide_factors(df: pd.DataFrame, asof: date) -> dict[int, dict]:
+    """{h: {tier: k, ..., "pooled": k}} from the last WIDE_WINDOW_DATES forecast dates whose outcomes had
+    resolved before *asof*. A tier under WIDE_MIN_ROWS takes the pooled k; a horizon whose pooled cell is
+    under WIDE_MIN_ROWS gets no factor, and its items get no 95% range."""
+    out: dict[int, dict] = {}
+    if df.empty:
+        return out
+    past = df[(df["resolved"] < asof) & df["s"].notna()]
+    for h, g in past.groupby("h"):
+        dates = sorted(g["fd"].unique())[-WIDE_WINDOW_DATES:]
+        g = g[g["fd"].isin(dates)]
+        if len(g) < WIDE_MIN_ROWS:
+            continue
+        pooled = _wide_k(g["s"].to_numpy())
+        cells: dict = {"pooled": pooled}
+        for t in TIERS:
+            c = g.loc[g["tier"] == t, "s"].to_numpy()
+            cells[t] = _wide_k(c) if len(c) >= WIDE_MIN_ROWS else pooled
+        out[int(h)] = cells
+    return out
 
 
 def build_items(read: Callable[[str], list]) -> tuple[date | None, list[dict]]:
@@ -49,6 +133,7 @@ def build_items(read: Callable[[str], list]) -> tuple[date | None, list[dict]]:
         return None, []
     fd = _day(latest[0].d)
     served = {iid for iid, _ in serve_universe.served_items(fd, read).values()}
+    factors = wide_factors(outcome_frame(_outcome_rows(read)), fd)
     rows = read(
         "SELECT f.item_id, i.name, f.horizon_days, f.price_low, f.price_high, f.current_price "
         "FROM item_forecasts f JOIN items i ON i.id = f.item_id "
@@ -69,28 +154,38 @@ def build_items(read: Callable[[str], list]) -> tuple[date | None, list[dict]]:
                 "ranges": {},
             },
         )
-        it["ranges"][str(int(r.horizon_days))] = {"low": float(r.price_low), "high": float(r.price_high)}
+        rng = {"low": float(r.price_low), "high": float(r.price_high)}
+        k = factors.get(int(r.horizon_days), {}).get(it["tier"])
+        if k is not None and 0 < rng["low"] < rng["high"]:
+            lo95, hi95 = widen(rng["low"], rng["high"], k)
+            rng.update(low95=round(lo95, 2), high95=round(hi95, 2))
+        it["ranges"][str(int(r.horizon_days))] = rng
     return fd, sorted(items.values(), key=lambda x: x["name"])
 
 
+def _wide_hits(df: pd.DataFrame, h: int, dates: list) -> pd.DataFrame:
+    """Rows of horizon *h* on *dates* with hit95: each date's 95% range uses only the factors that
+    were known on that date (walk-forward). Rows whose date had no factor are dropped."""
+    parts = []
+    for d in dates:
+        k = wide_factors(df[df["h"] == h], d).get(h)
+        if not k:
+            continue
+        today = df[(df["h"] == h) & (df["fd"] == d) & df["s"].notna()]
+        kk = today["tier"].map(lambda t, k=k: k.get(t, k["pooled"]))
+        parts.append(today.assign(hit95=today["s"] <= kk))
+    return pd.concat(parts) if parts else df.iloc[0:0].assign(hit95=[])
+
+
 def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows: int = 200) -> dict:
-    """Dollar-basis hit rate (low <= actual <= high) on scored rows >= $1 from established items."""
-    rows = read(
-        "SELECT o.forecast_date, o.horizon_days, o.current_price, o.predicted_price_low, "
-        "o.predicted_price_high, o.actual_price "
-        f"FROM forecast_outcomes o JOIN items i ON i.id = o.item_id AND {serve_universe.established_sql('i')} "
-        "WHERE o.actual_price IS NOT NULL AND o.current_price >= 1 "
-        "AND o.predicted_price_low IS NOT NULL AND o.predicted_price_high IS NOT NULL"
-    )
-    df = pd.DataFrame(rows, columns=["fd", "h", "px", "lo", "hi", "y"])
+    """Dollar-basis hit rate (low <= actual <= high) on scored rows >= $1 from established items, and the
+    walk-forward hit rate of the 95% range on the same window."""
+    df = outcome_frame(_outcome_rows(read))
     by_tier: dict[str, dict[str, float | None]] = {str(h): {str(k): None for k in TIERS} for h in HORIZONS}
+    by_tier_95: dict[str, dict[str, float | None]] = {str(h): {str(k): None for k in TIERS} for h in HORIZONS}
     weekly: list[dict] = []
     windows: dict[str, dict[str, str] | None] = {str(h): None for h in HORIZONS}
     if not df.empty:
-        df["fd"] = [_day(v) for v in df["fd"]]
-        df = df[[excluded_forecast_date(v) is None for v in df["fd"]]].copy()
-        df["tier"] = [price_tier(float(p)) for p in df["px"]]
-        df["hit"] = (df["y"] >= df["lo"]) & (df["y"] <= df["hi"])
         for h, g in df.groupby("h"):
             if str(int(h)) not in by_tier:
                 continue
@@ -100,12 +195,22 @@ def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows
             for k, c in w.groupby("tier"):
                 if str(int(k)) in by_tier[str(int(h))] and len(c) >= min_rows:
                     by_tier[str(int(h))][str(int(k))] = round(float(c["hit"].mean()), 4)
+            for k, c in _wide_hits(df, int(h), recent).groupby("tier"):
+                if str(int(k)) in by_tier_95[str(int(h))] and len(c) >= min_rows:
+                    by_tier_95[str(int(h))][str(int(k))] = round(float(c["hit95"].mean()), 4)
         df["week"] = [(pd.Timestamp(v) - pd.Timedelta(days=pd.Timestamp(v).weekday())).date() for v in df["fd"]]
         for (wk, h), c in df.groupby(["week", "h"]):
             if len(c) >= min_rows:
                 weekly.append({"week": wk.isoformat(), "horizon": int(h), "hit_rate": round(float(c["hit"].mean()), 4)})
         weekly.sort(key=lambda x: (x["week"], x["horizon"]))
-    return {"window_dates": window_dates, "windows": windows, "by_tier": by_tier, "weekly": weekly}
+    return {
+        "window_dates": window_dates,
+        "windows": windows,
+        "by_tier": by_tier,
+        "by_tier_95": by_tier_95,
+        "wide": {"nominal": WIDE_NOMINAL, "live_from": WIDE_LIVE_FROM},
+        "weekly": weekly,
+    }
 
 
 def write_site_data(out_dir: Path, read: Callable[[str], list]) -> dict[str, int]:
