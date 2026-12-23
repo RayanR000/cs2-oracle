@@ -35,6 +35,7 @@ export function Item() {
             <th>In</th>
             <th className="num">Low</th>
             <th className="num">High</th>
+            <th className="num">95% range</th>
           </tr>
         </thead>
         <tbody>
@@ -42,11 +43,12 @@ export function Item() {
             <tr key={r.horizon}>
               <td>{r.label}</td>
               {r.low === null ? (
-                <td className="muted num" colSpan={2}>no forecast</td>
+                <td className="muted num" colSpan={3}>no forecast</td>
               ) : (
                 <>
                   <td className="num">{r.low}</td>
                   <td className="num">{r.high}</td>
+                  <td className="num muted">{r.wide ?? '—'}</td>
                 </>
               )}
             </tr>
@@ -54,7 +56,8 @@ export function Item() {
         </tbody>
       </table>
       <p className="note">
-        A range is where the price should land 8 times in 10. It is not a buy or sell call.
+        Low to high is where the price should land 8 times in 10; the wider 95% range, 19 times in 20. Neither
+        is a buy or sell call.
         {acc && <><br />{accuracyLine(acc, item.tier, 3)}. <Link to="/accuracy">Full record →</Link></>}
       </p>
     </section>

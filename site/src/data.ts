@@ -1,12 +1,14 @@
 export type Meta = { forecast_date: string; generated_at: string; n_items: number }
 export type ItemSummary = { id: number; name: string; tier: number; current_price: number }
-export type Range = { low: number; high: number }
+export type Range = { low: number; high: number; low95?: number; high95?: number }
 export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range> }
 export type WeeklyPoint = { week: string; horizon: number; hit_rate: number }
 export type Accuracy = {
   window_dates: number
   windows?: Record<string, { start: string; end: string } | null>
   by_tier: Record<string, Record<string, number | null>>
+  by_tier_95?: Record<string, Record<string, number | null>>
+  wide?: { nominal: number; live_from: string }
   weekly: WeeklyPoint[]
 }
 

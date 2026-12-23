@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { HORIZONS, loadAccuracy, TIER_LABEL, type Accuracy } from '../data'
+import { formatDate, HORIZONS, loadAccuracy, TIER_LABEL, type Accuracy } from '../data'
 import { windowLabel } from '../rows'
 
 const COLORS: Record<number, string> = { 3: '#8fb3ff', 7: '#b8a3f5', 14: '#7fd1c1', 30: '#e8c27a' }
@@ -54,6 +54,33 @@ export function AccuracyPage() {
           </tr>
         </tbody>
       </table>
+      {acc.by_tier_95 && (
+        <>
+          <h2>The wider 95% range</h2>
+          <p className="note">
+            Each item also shows a wider range that aims to contain the price 95% of the time. It is the 80% range
+            widened by a factor fitted only on forecasts whose outcome was already known on that date. It was first
+            published on {acc.wide ? formatDate(acc.wide.live_from) : 'late December 2026'}; the rates below for earlier
+            dates replay the same rule on past forecasts.
+          </p>
+          <table className="ranges">
+            <thead>
+              <tr>
+                <th>Price group</th>
+                {HORIZONS.map((h) => <th key={h} className="num">{h} days</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {tiers.map((t) => (
+                <tr key={t}>
+                  <td>{TIER_LABEL[t]}</td>
+                  {HORIZONS.map((h) => <td key={h} className="num">{pct(acc.by_tier_95?.[String(h)]?.[String(t)])}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
       <p className="note">
         — means not enough scored forecasts yet to give an honest number. Each column covers its own most recent
         scored dates (a longer horizon is scored later), so the columns are not the same weeks.
