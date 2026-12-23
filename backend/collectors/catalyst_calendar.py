@@ -19,8 +19,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+
+import pandas as pd
 
 RULES_PATH = Path(__file__).parent / "catalyst_group_rules.json"
 OVERRIDES_PATH = Path(__file__).parent / "catalyst_selector_overrides.json"
@@ -265,3 +267,112 @@ def match_groups(text: str, as_of: date, collections, crates, rules: dict, overr
         for i in ids:
             out.setdefault(i, Match(i, SELECTORS[sel], "group", m.group(0)))
     return sorted(out.values(), key=lambda x: x.target_id)
+
+
+# --------------------------------------------------------------------------
+# Timing and output frames
+# --------------------------------------------------------------------------
+
+CUTOFF_UTC = time(23, 17)
+EVENT_COLUMNS = (
+    "gid",
+    "published_at",
+    "effective_day",
+    "title",
+    "match_kind",
+    "matched_text",
+    "target_type",
+    "target_id",
+    "n_items",
+    "bymykel_fetched_at",
+)
+TAG_COLUMNS = ("item_slug", "effective_day", "gid", "match_kind", "target_id")
+
+
+def effective_day(published_at: datetime) -> date:
+    """The first forecast date a post can inform: same day if before 23:17 UTC, else the next."""
+    ts = published_at.astimezone(UTC)
+    return ts.date() if ts.time() < CUTOFF_UTC else ts.date() + timedelta(days=1)
+
+
+def _gid_key(gid) -> tuple:
+    s = str(gid)
+    return (0, int(s), s) if s.isdigit() else (1, 0, s)
+
+
+def build_frames(
+    news: list[dict],
+    collections: list[dict],
+    crates: list[dict],
+    item_slugs,
+    rules: dict,
+    overrides: dict,
+    bymykel_fetched_at: datetime,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(events, tags) from Valve announcements. Deterministic: input order does not matter."""
+    targets = build_targets(collections, crates, rules)
+    by_id = {t.target_id: t for t in targets}
+    idx = slug_index(item_slugs)
+    items_of = {}
+
+    def items(tid: str) -> list[str]:
+        if tid not in items_of:
+            items_of[tid] = resolve_items(by_id[tid], idx) if tid in by_id else []
+        return items_of[tid]
+
+    events, tags = [], []
+    for post in sorted((p for p in news if p.get("feed_type") == 1), key=lambda p: _gid_key(p["gid"])):
+        published = datetime.fromtimestamp(int(post["date"]), UTC)
+        day = effective_day(published)
+        text = f"{post.get('title', '')} {plain_text(post.get('contents', ''))}"
+        matches = match_names(text, targets) + match_groups(
+            text, published.date(), collections, crates, rules, overrides
+        )
+        seen = set()
+        for m in matches:
+            if m.target_id in seen:
+                continue
+            seen.add(m.target_id)
+            slugs = items(m.target_id)
+            events.append(
+                {
+                    "gid": str(post["gid"]),
+                    "published_at": published,
+                    "effective_day": day,
+                    "title": post.get("title", ""),
+                    "match_kind": m.match_kind,
+                    "matched_text": m.matched_text,
+                    "target_type": m.target_type,
+                    "target_id": m.target_id,
+                    "n_items": len(slugs),
+                    "bymykel_fetched_at": bymykel_fetched_at,
+                }
+            )
+            for s in slugs:
+                tags.append(
+                    {
+                        "item_slug": s,
+                        "effective_day": day,
+                        "gid": str(post["gid"]),
+                        "match_kind": m.match_kind,
+                        "target_id": m.target_id,
+                    }
+                )
+    ev = pd.DataFrame(events, columns=list(EVENT_COLUMNS))
+    tg = pd.DataFrame(tags, columns=list(TAG_COLUMNS))
+    if not tg.empty:
+        # Steam cross-posts one announcement under several gids: keep the smallest gid.
+        tg["_k"] = tg.gid.map(_gid_key)
+        tg = tg.sort_values(["item_slug", "effective_day", "target_id", "_k"]).drop_duplicates(
+            ["item_slug", "effective_day", "target_id"]
+        )
+        tg = tg.drop(columns="_k")
+    if not ev.empty:
+        ev["_k"] = ev.gid.map(_gid_key)
+        ev = ev.sort_values(["effective_day", "target_id", "title", "_k"]).drop_duplicates(
+            ["effective_day", "target_id", "title", "match_kind"]
+        )
+        ev = ev.drop(columns="_k")
+    ev = ev.sort_values(["effective_day", "gid", "target_id"]).reset_index(drop=True)
+    tg = tg.sort_values(list(TAG_COLUMNS)).reset_index(drop=True)
+    return ev, tg
