@@ -57,3 +57,11 @@ backfill's match counts, before the validation ran.
 Any revised yardstick is a disclosed post-hoc amendment and the user's call: for example, a
 hand-listed set of known catalyst events, or jumps that persist and fall outside source breaks.
 The tagger stays frozen while one is chosen.
+
+## Decision (user, 2026-12-23)
+
+Recorded as-is. The code stays and is not wired nightly. Nothing is lost by waiting:
+`ingest_catalysts.py` rebuilds both files from the full Steam news history on every run.
+Revisit by re-running it and scoring a widening on the **live** forecast outcomes (clean prices,
+August 2026 onward) once about 10 real catalyst events have accrued, probably mid-2027.
+The 32% breadth of Major posts must be addressed before any widening could serve.
