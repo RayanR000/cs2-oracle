@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
 RULES_PATH = Path(__file__).parent / "catalyst_group_rules.json"
@@ -150,3 +151,117 @@ def resolve_items(target: Target, item_slugs) -> list[str]:
     for name in target.skin_names + target.crate_names:
         out.update(idx.get(base_name(name), ()))
     return sorted(out)
+
+
+# --------------------------------------------------------------------------
+# Group selectors: what a phrase like "Armory Collections" meant on a given date.
+# --------------------------------------------------------------------------
+
+_NOT_ARMORY_NAME = ("sticker", "charm", "graffiti", "patch", "pin")
+_NOT_ARMORY_ID = ("timed-drops", "stkr", "-kc-")
+_MAJOR_TYPES = {"Sticker Capsule", "Autograph Capsule", "Patch Capsule", "Souvenir"}
+_MAJOR_TAG = re.compile(r"\b([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)?) (20\d\d)\b")
+DROP_POOL_DAYS = 730
+
+
+def parse_day(raw) -> date | None:
+    """ByMykel mixes '2024-01-16', '2013/12/17' and '2014/5/2'."""
+    if not raw:
+        return None
+    try:
+        y, m, d = (int(p) for p in str(raw).replace("/", "-").split("-")[:3])
+        return date(y, m, d)
+    except (ValueError, TypeError):
+        return None
+
+
+def _override(overrides: dict, selector: str, as_of: date) -> list[str] | None:
+    for row in overrides.get(selector, []):
+        if parse_day(row["from"]) <= as_of <= parse_day(row["to"]):
+            return sorted(row["target_ids"])
+    return None
+
+
+def armory_current(collections: list[dict], as_of: date, overrides: dict) -> list[str]:
+    pinned = _override(overrides, "armory_current", as_of)
+    if pinned is not None:
+        return pinned
+    cands = []
+    for c in collections:
+        rd = parse_day(c.get("release_date"))
+        name, cid = (c.get("name") or "").lower(), c.get("id") or ""
+        if rd is None or rd > as_of or c.get("crates"):
+            continue
+        if any(w in name for w in _NOT_ARMORY_NAME) or any(w in cid for w in _NOT_ARMORY_ID):
+            continue
+        cands.append((rd, cid))
+    if not cands:
+        return []
+    latest = max(rd for rd, _ in cands)
+    return sorted(cid for rd, cid in cands if rd == latest)
+
+
+def major_current(crates: list[dict], as_of: date, overrides: dict) -> list[str]:
+    """All capsules of the latest Major that started on or before *as_of*.
+
+    A Major is dated by the earliest dated capsule carrying its "<City> <Year>" tag: ByMykel
+    leaves most main Sticker Capsules undated but dates the Team and Autograph capsules.
+    """
+    pinned = _override(overrides, "major_current", as_of)
+    if pinned is not None:
+        return pinned
+    by_tag: dict[str, list[dict]] = {}
+    for c in crates:
+        if c.get("type") not in _MAJOR_TYPES:
+            continue
+        m = _MAJOR_TAG.search(c.get("name") or "")
+        if m:
+            by_tag.setdefault(f"{m.group(1)} {m.group(2)}", []).append(c)
+    started = []
+    for tag, caps in by_tag.items():
+        dates = [d for d in (parse_day(c.get("first_sale_date")) for c in caps) if d]
+        if dates and min(dates) <= as_of:
+            started.append((min(dates), tag))
+    if not started:
+        return []
+    _, tag = max(started)
+    return sorted(c["id"] for c in by_tag[tag])
+
+
+def active_drop_pool(crates: list[dict], as_of: date, overrides: dict) -> list[str]:
+    pinned = _override(overrides, "active_drop_pool", as_of)
+    if pinned is not None:
+        return pinned
+    out = []
+    for c in crates:
+        d = parse_day(c.get("first_sale_date"))
+        if c.get("type") == "Case" and d and as_of - timedelta(days=DROP_POOL_DAYS) <= d <= as_of:
+            out.append(c["id"])
+    return sorted(out)
+
+
+SELECTORS = {"armory_current": "collection", "major_current": "crate", "active_drop_pool": "crate"}
+
+
+def load_overrides(path: Path | None = None) -> dict:
+    return json.loads((path or OVERRIDES_PATH).read_text())
+
+
+def match_groups(text: str, as_of: date, collections, crates, rules: dict, overrides: dict) -> list[Match]:
+    out: dict[str, Match] = {}
+    for rule in rules.get("groups", []):
+        m = re.search(rule["pattern"], text, re.IGNORECASE)
+        if not m:
+            continue
+        sel = rule["selector"]
+        if sel == "armory_current":
+            ids = armory_current(collections, as_of, overrides)
+        elif sel == "major_current":
+            ids = major_current(crates, as_of, overrides)
+        elif sel == "active_drop_pool":
+            ids = active_drop_pool(crates, as_of, overrides)
+        else:
+            raise ValueError(f"unknown selector {sel!r}")
+        for i in ids:
+            out.setdefault(i, Match(i, SELECTORS[sel], "group", m.group(0)))
+    return sorted(out.values(), key=lambda x: x.target_id)

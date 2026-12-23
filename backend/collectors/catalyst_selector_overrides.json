@@ -1,0 +1,6 @@
+{
+  "_doc": "Pin a selector's result for a date range when its derivation is wrong. Each row: {from, to, target_ids}.",
+  "armory_current": [],
+  "major_current": [],
+  "active_drop_pool": []
+}

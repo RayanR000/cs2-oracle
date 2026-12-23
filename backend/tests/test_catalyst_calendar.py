@@ -99,3 +99,64 @@ def test_crate_names_come_from_name_and_market_hash_name():
     assert t.crate_names == ("Gallery Case",)
     assert set(t.skin_names) == {"AK-47 | AUTOEXEC", "★ Karambit | Fade"}
     assert "★ Karambit | Fade (Factory New)" in resolve_items(t, SLUGS)
+
+
+import json  # noqa: E402
+from datetime import date  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from collectors.catalyst_calendar import active_drop_pool, armory_current, load_rules, major_current, match_groups  # noqa: E402
+
+FIX = Path(__file__).parent / "fixtures" / "catalyst"
+COLL = json.loads((FIX / "collections.json").read_text())
+CRATES = json.loads((FIX / "crates.json").read_text())
+NO_OVERRIDES = {"armory_current": [], "major_current": [], "active_drop_pool": []}
+
+
+def test_dec16_post_tags_arabesque_and_spy_tech():
+    ms = match_groups(
+        "Armory Collections have been marked as last chance in-game",
+        date(2026, 12, 16),
+        COLL,
+        CRATES,
+        load_rules(),
+        NO_OVERRIDES,
+    )
+    assert {m.target_id for m in ms} == {"collection-set-arabesque", "collection-set-spy-tech"}
+    assert {m.match_kind for m in ms} == {"group"} and {m.target_type for m in ms} == {"collection"}
+
+
+def test_override_replaces_derivation():
+    ov = dict(NO_OVERRIDES, armory_current=[{"from": "2026-12-01", "to": "2026-12-31", "target_ids": ["collection-set-x"]}])
+    assert armory_current(COLL, date(2026, 12, 16), ov) == ["collection-set-x"]
+    assert armory_current(COLL, date(2026, 11, 30), ov) != ["collection-set-x"]
+
+
+def test_selectors_use_only_the_past():
+    assert "collection-set-arabesque" not in armory_current(COLL, date(2026, 7, 1), NO_OVERRIDES)
+    assert "collection-set-arabesque" in armory_current(COLL, date(2026, 7, 8), NO_OVERRIDES)
+
+
+def test_armory_excludes_stickers_charms_and_timed_drops():
+    ids = armory_current(COLL, date(2026, 1, 25), NO_OVERRIDES)
+    assert ids and not any("timed-drops" in i or "stkr" in i or "-kc-" in i for i in ids)
+
+
+def test_major_current_includes_undated_capsules_of_the_latest_major():
+    ids = major_current(CRATES, date(2026, 12, 16), NO_OVERRIDES)
+    names = {c["name"] for c in CRATES if c["id"] in ids}
+    assert "Singapore 2026 Sticker Capsule" in names and "Singapore 2026 Autograph Capsule" in names
+    assert not any("Cologne 2026" in n for n in names)
+    before = {c["name"] for c in CRATES if c["id"] in major_current(CRATES, date(2026, 11, 10), NO_OVERRIDES)}
+    assert any("Cologne 2026" in n for n in before)
+
+
+def test_drop_pool_is_cases_from_the_last_730_days():
+    ids = active_drop_pool(CRATES, date(2026, 12, 16), NO_OVERRIDES)
+    names = {c["name"] for c in CRATES if c["id"] in ids}
+    assert "Fever Case" in names and "Kilowatt Case" not in names
+
+
+def test_major_shop_phrase_maps_to_major_capsules():
+    ms = match_groups("All stickers in the Major Shop are now on sale.", date(2026, 12, 16), COLL, CRATES, load_rules(), NO_OVERRIDES)
+    assert ms and {m.target_type for m in ms} == {"crate"}
