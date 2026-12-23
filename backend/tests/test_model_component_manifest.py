@@ -23,7 +23,7 @@ def test_manifest_present_after_save(tmp_path):
     assert set(meta["components"]) == {"centre", "interval", "anomaly", "exceedance", "ranking", "direction"}
     assert meta["components"]["centre"] == {"gbm_q50": f.MODEL_ARTIFACT_VERSION}
     assert meta["components"]["direction"] == {}
-    assert meta["centre_champions"] == {"3": "last_price", "7": "gbm_q50", "14": "gbm_q50", "30": "gbm_q50"}
+    assert meta["centre_champions"] == {"3": "last_price", "7": "gbm_q50", "14": "gbm_q50", "30": "last_price"}
 
 
 def test_manifest_reflects_trained_heads(tmp_path):
@@ -43,7 +43,7 @@ def test_gbm_champion_reports_missing_artifacts(tmp_path):
 
     f = ItemForecaster(serving_reads=True, model_dir=str(tmp_path))
     f.models = {(3, 0.5): object()}
-    assert f._require_centre_artifacts() == [7, 14, 30]
+    assert f._require_centre_artifacts() == [7, 14]
 
 
 def test_last_price_champion_requires_no_artifact(tmp_path, monkeypatch):
