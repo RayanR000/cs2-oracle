@@ -210,7 +210,7 @@ def test_wide_factor_floors_at_1_and_widens_for_misses():
     far = [(dt.date(2026, 12, 2), 3, 10.0, 9.0, 11.0, 14.0)] * 100  # a third miss far above
     f = export_site.wide_factors(_wide_frame(inside + far), asof)
     assert f[3][2] > 1.5
-    lo95, hi95 = export_site.widen(9.0, 11.0, f[3][2])
+    _, hi95 = export_site.widen(9.0, 11.0, f[3][2])
     assert hi95 >= 14.0 - 1e-6  # the far misses are now inside
 
 
