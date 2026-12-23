@@ -30,13 +30,12 @@ Worktree `../wt-csfloat-cents`. Data is `cs2-oracle-data@d82052f`, extracted int
 |---|---|
 | train control | **done**. Corrupt filter flagged 753 items, feature matrix 664,568 rows |
 | train fixed (`guarded`) | **done**. Corrupt filter flagged **100** items, feature matrix 1,210,329 rows |
-| serve control | was at anchor 7 of 13 when the session ended. `served_control.parquet` is written only at the end |
-| serve fixed | not started |
-| score | not started |
+| serve control | **done**, 13/13 anchors, `replay-run/served/served_control.parquet` |
+| serve fixed | **done**, 13/13 anchors, `replay-run/served/served_guarded.parquet` |
+| score | **not started: the only step left** (run once) |
 
-The training outputs are kept, so **don't retrain**. If the serve job died with the session,
-rerun the serve legs. Rerunning a leg that crashed before producing any number is allowed by the
-preregistration. From `wt-csfloat-cents/backend`:
+Training and serving are done and kept. **Don't retrain and don't re-serve. Run only the last
+(score) command below.** From `wt-csfloat-cents/backend`:
 
 ```
 W=$(cd .. && pwd); export REPLAY_CONFIG=$W/docs/research/artifacts/csfloat-cents-2026-12-23/config.json
