@@ -1,7 +1,16 @@
-export type Meta = { forecast_date: string; generated_at: string; n_items: number }
+/** `ratings` is only present once ratings are public; every rating element on the site hangs off it. */
+export type Meta = { forecast_date: string; generated_at: string; n_items: number; ratings?: boolean }
+export type RatingLabel = 'strong' | 'above' | 'average' | 'below' | 'weak'
+export type Rating = { label: RatingLabel; place: number; of: number }
+export type Mover = ItemSummary & Rating
+export type Movers = { strongest: Mover[]; weakest: Mover[] }
+export type Pick = { id: number | null; name: string; price: number; move: number }
+export type PickFigures = { beat: number; top: number; market: number; bottom: number }
+export type PickDay = PickFigures & { date: string; strong: Pick[]; weak: Pick[] }
+export type Picks = { days: PickDay[]; summary: (PickFigures & { n_days: number; days_won: number }) | null }
 export type ItemSummary = { id: number; name: string; tier: number; current_price: number }
 export type Range = { low: number; high: number; low95?: number; high95?: number }
-export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range> }
+export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range>; rating?: Rating }
 export type WeeklyPoint = { week: string; horizon: number; hit_rate: number }
 export type Accuracy = {
   window_dates: number
@@ -32,6 +41,8 @@ export const loadMeta = () => getJson<Meta>('meta.json')
 export const loadItems = () => getJson<ItemSummary[]>('items.json')
 export const loadItem = (id: number) => getJson<ItemDetail>(`item/${id}.json`)
 export const loadAccuracy = () => getJson<Accuracy>('accuracy.json')
+export const loadMovers = () => getJson<Movers>('movers.json')
+export const loadPicks = () => getJson<Picks>('picks.json')
 
 /** Whole days between a YYYY-MM-DD forecast date and the viewer's local today. */
 export function staleDays(forecastDate: string, today: Date): number {

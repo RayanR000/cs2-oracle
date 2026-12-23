@@ -6,6 +6,8 @@
   --muted: #9097a3;
   --accent: #8fb3ff;
   --warn: #e8c27a;
+  --up: #5fcf97;
+  --down: #f08c8c;
   color-scheme: dark;
   font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 16px;
@@ -40,6 +42,30 @@ h2 { font-size: 1.125rem; font-weight: 600; margin: 32px 0 8px; }
 .ranges .num { text-align: right; }
 .ranges .windows td { color: var(--muted); font-size: 0.8125rem; }
 .note { margin-top: 20px; color: var(--muted); font-size: 0.9375rem; max-width: 62ch; }
+h3 { font-size: 1rem; font-weight: 600; margin: 24px 0 0; }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.badge { display: inline-block; padding: 4px 12px; border: 1px solid currentColor; border-radius: 6px; font-weight: 600; white-space: nowrap; }
+.badge.strong, .badge.above { color: var(--up); }
+.badge.average { color: var(--muted); }
+.badge.below, .badge.weak { color: var(--down); }
+.badge.strong { background: var(--up); border-color: var(--up); color: var(--bg); }
+.badge.weak { background: var(--down); border-color: var(--down); color: var(--bg); }
+.rating { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 24px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.rating p { margin: 3px 0 0; max-width: 58ch; }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+.movers { list-style: none; padding: 0; margin: 0; }
+.movers a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--line); color: var(--text); font-size: 0.9375rem; }
+.movers a:hover { background: var(--surface); text-decoration: none; }
+.daybar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 32px; }
+.daybar h2 { margin: 0; }
+.daybar select { padding: 8px 10px; font: inherit; font-size: 0.9375rem; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+.picks td, .picks th { padding: 8px 4px; font-size: 0.9375rem; }
 .chart { margin-top: 16px; height: 280px; }
 footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.8125rem; }
+@media (max-width: 620px) {
+  .columns { grid-template-columns: 1fr; gap: 0; }
+  .rating { flex-direction: column; gap: 8px; }
+  .picks td, .picks th { padding: 8px 3px; font-size: 0.8125rem; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

@@ -19,10 +19,11 @@ export function Layout() {
       </header>
       {meta && <StaleBanner forecastDate={meta.forecast_date} />}
       <main>
-        <Outlet />
+        <Outlet context={meta?.ratings === true} />
       </main>
       <footer>
-        Price ranges for CS2 items, updated once a day. A range is not a buy or sell call.{' '}
+        {meta?.ratings ? 'Ratings and price' : 'Price'} ranges for CS2 items, updated once a day. A{' '}
+        {meta?.ratings ? 'rating or range' : 'range'} is not a buy or sell call.{' '}
         <a href="https://github.com/RayanR000/cs2-oracle">Source</a>
       </footer>
     </div>

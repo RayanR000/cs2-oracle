@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { formatDate, HORIZONS, loadAccuracy, TIER_LABEL, type Accuracy } from '../data'
+import { PickRecord } from '../components/PickRecord'
 import { windowLabel } from '../rows'
+import { useRatings } from '../useRatings'
 
 const COLORS: Record<number, string> = { 3: '#8fb3ff', 7: '#b8a3f5', 14: '#7fd1c1', 30: '#e8c27a' }
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`)
 
 export function AccuracyPage() {
+  const ratings = useRatings()
   const [acc, setAcc] = useState<Accuracy | null>(null)
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -29,7 +32,13 @@ export function AccuracyPage() {
 
   return (
     <section>
-      <h1>How often were the ranges right?</h1>
+      {ratings && (
+        <>
+          <h1>Track record</h1>
+          <PickRecord />
+        </>
+      )}
+      {ratings ? <h2>How often were the ranges right?</h2> : <h1>How often were the ranges right?</h1>}
       <p className="lede">
         Every range aims to contain the real price 80% of the time. This is the measured share that did, on items
         worth $1 or more, over the last {acc.window_dates} scored days. Bad weeks stay in.
