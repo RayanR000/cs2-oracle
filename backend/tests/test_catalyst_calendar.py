@@ -263,3 +263,16 @@ def test_deterministic():
 def test_map_fix_post_tags_nothing():
     _ev, tags = _frames([NEWS[2]])
     assert tags.empty and list(tags.columns) == list(TAG_COLUMNS)
+
+
+def test_weapon_names_do_not_match_their_case():
+    revolver = {"id": "crate-4186", "name": "Revolver Case", "type": "Case", "contains": [], "first_sale_date": "2015-12-08"}
+    targets = build_targets([], [revolver], load_rules())
+    assert match_names("Fixed the R8 Revolver reload sound", targets) == []
+    assert [m.target_id for m in match_names("The Revolver Case is now a rare drop", targets)] == ["crate-4186"]
+
+
+def test_generic_full_name_never_matches():
+    plain = {"id": "crate-x", "name": "Sticker Capsule", "type": "Sticker Capsule", "contains": [], "first_sale_date": "2014-02-20"}
+    targets = build_targets([], [plain], load_rules())
+    assert match_names("A new Sticker Capsule is available", targets) == []

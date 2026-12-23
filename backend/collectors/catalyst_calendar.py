@@ -66,13 +66,15 @@ def plain_text(contents: str) -> str:
 def _forms(name: str, rules: dict) -> tuple[str, ...]:
     full = " ".join(name.lower().split())
     no_the = full[4:] if full.startswith("the ") else full
+    blocked = set(rules.get("map_names", [])) | set(rules.get("common_words", []))
+    if no_the in blocked:
+        return ()  # a generic full name ("Sticker Capsule") would tag every sticker post
     forms = {full, no_the}
     short = no_the
     for suffix in _SUFFIXES:
         if short.endswith(suffix):
             short = short[: -len(suffix)]
             break
-    blocked = set(rules.get("map_names", [])) | set(rules.get("common_words", []))
     first_word = short.split(" ")[0] if short else ""
     if short and short not in blocked and first_word not in set(rules.get("map_names", [])):
         forms.add(short)
