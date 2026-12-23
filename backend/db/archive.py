@@ -49,8 +49,13 @@ CSFLOAT_CENTS_LAST_DAY = "2025-09-08"
 
 
 def csfloat_cents_fix_enabled() -> bool:
-    """On unless ``CSFLOAT_CENTS_FIX=0``, which exists for the replay's control arm only."""
-    return os.environ.get("CSFLOAT_CENTS_FIX", "1") != "0"
+    """Off unless ``CSFLOAT_CENTS_FIX=1``.
+
+    The preregistered replay failed (h=7 1.018, h=14 1.023 vs a 1.01 bar), so the
+    conversion is opt-in and production reads the raw rows, as before.
+    docs/changelog/2026-12-23-csfloat-cents-replay-fail.md.
+    """
+    return os.environ.get("CSFLOAT_CENTS_FIX", "0") == "1"
 
 
 def _mean_price_expr(present: set[str]) -> str:

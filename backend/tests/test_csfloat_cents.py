@@ -44,7 +44,7 @@ def test_constants_match_the_audit():
 
 
 def test_csfloat_through_last_day_is_divided_by_100(tmp_path, monkeypatch):
-    monkeypatch.delenv("CSFLOAT_CENTS_FIX", raising=False)
+    monkeypatch.setenv("CSFLOAT_CENTS_FIX", "1")
     df = _read(_archive(tmp_path))
     cf = df[df.source == CSFLOAT_CENTS_SOURCE]
     cf = cf.set_index(cf.day.dt.strftime("%Y-%m-%d"))["mean_price"]
@@ -54,11 +54,16 @@ def test_csfloat_through_last_day_is_divided_by_100(tmp_path, monkeypatch):
 
 
 def test_other_sources_and_null_source_untouched(tmp_path, monkeypatch):
-    monkeypatch.delenv("CSFLOAT_CENTS_FIX", raising=False)
+    monkeypatch.setenv("CSFLOAT_CENTS_FIX", "1")
     df = _read(_archive(tmp_path))
     assert df[df.source == "csmarketapi_marketcsgo"].mean_price.tolist() == [119.0]
     assert df[df.source.isna()].mean_price.tolist() == [118.0]
     assert df.volume.sum() == 15
+
+
+def test_flag_defaults_off(monkeypatch):
+    monkeypatch.delenv("CSFLOAT_CENTS_FIX", raising=False)
+    assert not csfloat_cents_fix_enabled()
 
 
 def test_flag_zero_reads_raw(tmp_path, monkeypatch):
@@ -69,20 +74,20 @@ def test_flag_zero_reads_raw(tmp_path, monkeypatch):
 
 
 def test_fix_applies_when_source_and_day_not_requested(tmp_path, monkeypatch):
-    monkeypatch.delenv("CSFLOAT_CENTS_FIX", raising=False)
+    monkeypatch.setenv("CSFLOAT_CENTS_FIX", "1")
     df = _read(_archive(tmp_path), columns=("item_slug", "mean_price"))
     assert df.mean_price.max() == pytest.approx(121.0)
 
 
 def test_where_sees_converted_price(tmp_path, monkeypatch):
-    monkeypatch.delenv("CSFLOAT_CENTS_FIX", raising=False)
+    monkeypatch.setenv("CSFLOAT_CENTS_FIX", "1")
     con = duckdb.connect()
     rel = prices_relation(con, archive_dir=_archive(tmp_path), columns=["mean_price"], where="mean_price > 1000")
     assert con.execute(f"SELECT count(*) FROM {rel}").fetchone()[0] == 0
 
 
 def test_archive_without_source_column_reads(tmp_path, monkeypatch):
-    monkeypatch.delenv("CSFLOAT_CENTS_FIX", raising=False)
+    monkeypatch.setenv("CSFLOAT_CENTS_FIX", "1")
     d = tmp_path / "legacy"
     d.mkdir()
     pd.DataFrame(
