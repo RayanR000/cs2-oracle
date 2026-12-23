@@ -33,6 +33,7 @@ from backtest.directional_test import (
 from backtest.friction import actionable_threshold
 from backtest.price_resolution import MAX_WINDOW_SPAN_DAYS, SMOOTH_WINDOW
 from backtest.scoring import HEADLINE_MIN_TIER, MIN_HEADLINE_DATES, price_tier
+from db.archive import csfloat_cents_fix_enabled
 from scipy.stats import spearmanr
 
 from models import conformal, mlflow_utils, serve_universe, served_recalibration
@@ -871,7 +872,10 @@ class ItemForecaster:
     # v13: frozen ballots (same quote for STALE_RUN_DAYS observations) stop
     # voting, and the read widens by STALE_RUN_DAYS - 1 days to compute the run.
     # The guard's value is also in the key, for the replay's control arm.
-    VOTED_CACHE_VERSION = 13
+    # v14: prices_relation converts the csmarketapi CSFloat backfill from cents
+    # through 2025-09-08 (db/archive.py::CSFLOAT_CENTS_LAST_DAY); the flag is in the
+    # key for the replay's control arm.
+    VOTED_CACHE_VERSION = 14
     VOTED_CACHE_PREFIX = "voted_"
     VOTED_CACHE_MAX_ENTRIES = 3
 
@@ -4965,6 +4969,7 @@ class ItemForecaster:
             [
                 f"v={self.VOTED_CACHE_VERSION}",
                 f"stale_run_days={stale_run_days_setting()}",
+                f"csfloat_cents_fix={int(csfloat_cents_fix_enabled())}",
                 f"feed_frozen_share={FEED_FROZEN_SHARE}",
                 f"cutoff={cutoff}",
                 # Without this a replay reuses the live frame, which holds every
