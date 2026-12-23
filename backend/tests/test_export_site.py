@@ -177,3 +177,74 @@ def test_accuracy_reports_each_horizons_own_window(session):
     assert w["3"] == {"start": "2026-11-02", "end": "2026-12-01"}  # last 30 of 31 dates
     assert w["7"] == {"start": "2026-11-01", "end": "2026-11-26"}  # only 26 dates exist
     assert w["14"] is None and w["30"] is None  # no scored rows
+
+
+# --- the 95% range (docs/changelog/2026-12-23-site-95-range.md) ---------------------------------
+
+
+def test_widen_is_the_band_at_k_1_and_symmetric_in_log():
+    lo, hi = export_site.widen(8.0, 12.5, 1.0)
+    assert (lo, hi) == pytest.approx((8.0, 12.5))
+    lo, hi = export_site.widen(8.0, 12.5, 2.0)
+    c = (8.0 * 12.5) ** 0.5
+    assert lo == pytest.approx(c * (8.0 / c) ** 2) and hi == pytest.approx(c * (12.5 / c) ** 2)
+    assert lo < 8.0 and hi > 12.5
+
+
+def _wide_frame(rows):
+    """rows: (forecast_date, horizon, price, low, high, actual)."""
+    return export_site.outcome_frame(rows)
+
+
+def test_wide_factor_uses_only_outcomes_resolved_before_asof():
+    asof = dt.date(2026, 12, 20)
+    old = [(dt.date(2026, 12, 1), 3, 10.0, 9.0, 11.0, 10.0)] * 300  # all inside: k = 1
+    late = [(dt.date(2026, 12, 18), 3, 10.0, 9.0, 11.0, 30.0)] * 300  # resolves 12-21: not yet known
+    f = export_site.wide_factors(_wide_frame(old + late), asof)
+    assert f[3][2] == pytest.approx(1.0)
+
+
+def test_wide_factor_floors_at_1_and_widens_for_misses():
+    asof = dt.date(2026, 12, 20)
+    inside = [(dt.date(2026, 12, 1), 3, 10.0, 9.0, 11.0, 10.0)] * 200
+    far = [(dt.date(2026, 12, 2), 3, 10.0, 9.0, 11.0, 14.0)] * 100  # a third miss far above
+    f = export_site.wide_factors(_wide_frame(inside + far), asof)
+    assert f[3][2] > 1.5
+    lo95, hi95 = export_site.widen(9.0, 11.0, f[3][2])
+    assert hi95 >= 14.0 - 1e-6  # the far misses are now inside
+
+
+def test_thin_tier_falls_back_to_pooled_and_no_factor_when_pooled_is_thin():
+    asof = dt.date(2026, 12, 20)
+    t2 = [(dt.date(2026, 12, 1), 3, 10.0, 9.0, 11.0, 10.0)] * 250
+    t4 = [(dt.date(2026, 12, 1), 3, 200.0, 180.0, 220.0, 400.0)] * 5
+    f = export_site.wide_factors(_wide_frame(t2 + t4), asof)
+    assert f[3][4] == f[3]["pooled"]
+    thin = export_site.wide_factors(_wide_frame(t4), asof)
+    assert 3 not in thin
+
+
+def test_items_carry_the_95_range_when_a_factor_exists(session):
+    _seed_forecasts(session)
+    for n in range(250):
+        _outcome(session, 100 + n, FD - dt.timedelta(days=10), 3, 10.0, 10.0 if n % 5 else 13.0)
+    session.commit()
+    _, items = export_site.build_items(_read())
+    r3 = items[0]["ranges"]["3"]
+    assert r3["low95"] < r3["low"] and r3["high95"] > r3["high"]
+    assert "low95" not in items[0]["ranges"]["7"]  # no resolved h=7 outcomes
+
+
+def test_accuracy_reports_walk_forward_95_hit_rate(session):
+    _items(session)
+    n = 0
+    for d in range(40):
+        fd = dt.date(2026, 11, 1) + dt.timedelta(days=d)
+        for i in range(10):
+            n += 1
+            _outcome(session, n, fd, 3, 10.0, 10.0 if i % 5 else 12.0)  # 20% land outside the 80% band
+    session.commit()
+    acc = export_site.build_accuracy(_read(), min_rows=50)
+    assert acc["by_tier"]["3"]["2"] == pytest.approx(0.8)
+    assert acc["by_tier_95"]["3"]["2"] == pytest.approx(1.0)
+    assert acc["wide"]["live_from"] == export_site.WIDE_LIVE_FROM
