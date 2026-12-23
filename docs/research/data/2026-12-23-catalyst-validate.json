@@ -1,0 +1,116 @@
+{
+  "recall": 0.0027184466019417475,
+  "n_jumps": 2575,
+  "precision": 0.16842105263157894,
+  "n_tagged_pairs": 95,
+  "share_median": 0.09891080365027966,
+  "share_p95": 0.3218150299539933,
+  "share_max": 0.494949494949495,
+  "passes": false,
+  "untagged_top20": [
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-02-17",
+      "resid": -7.924305629336383
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-03-09",
+      "resid": -7.806150877274737
+    },
+    {
+      "target_id": "collection-set-weapons-ii",
+      "day": "2024-04-22",
+      "resid": -7.6428399031462035
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-07-15",
+      "resid": -7.638861052361852
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-07-14",
+      "resid": 7.588667890508606
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-04-14",
+      "resid": -7.0695755945287475
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2021-09-17",
+      "resid": -7.012594891014532
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2021-09-16",
+      "resid": 6.964354491094669
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-03-04",
+      "resid": -6.846103825624393
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-07-28",
+      "resid": 6.732520196703807
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-03-31",
+      "resid": -6.64694914513117
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2021-11-28",
+      "resid": -6.565078432286464
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2021-11-27",
+      "resid": 6.444059968524176
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2021-11-08",
+      "resid": -6.078498302931538
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-06-06",
+      "resid": -5.94854955677336
+    },
+    {
+      "target_id": "collection-set-xpshop-wpn-01",
+      "day": "2024-12-25",
+      "resid": -5.929970359659815
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-12-24",
+      "resid": -5.8908150356554385
+    },
+    {
+      "target_id": "collection-set-xpshop-wpn-01",
+      "day": "2024-11-24",
+      "resid": -5.8511775344494925
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-12-10",
+      "resid": -5.7795673378917485
+    },
+    {
+      "target_id": "collection-set-esports-ii",
+      "day": "2022-11-13",
+      "resid": -5.767242073621128
+    }
+  ],
+  "bar": {
+    "recall": 0.25,
+    "share_p95": 0.05
+  }
+}

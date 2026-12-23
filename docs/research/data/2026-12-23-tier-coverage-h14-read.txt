@@ -1,0 +1,11 @@
+h=14: 20 dates (first 20 on or after 2026-11-19)
+      coverage   rows
+tier                 
+1         69.9  11264
+2         73.3   3238
+3         84.7   1131
+4         65.0     40
+G   = +14.8pp  90% CI [+12.2, +23.6]
+G_w = +12.0pp  90% CI [+9.7, +12.6]
+placebo G mean +0.05pp, 90% interval [-2.4, +2.4]
+verdict: REPORT_ONLY
