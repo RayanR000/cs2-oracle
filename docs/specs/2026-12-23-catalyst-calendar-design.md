@@ -1,5 +1,7 @@
 # Catalyst calendar: tag the items a Valve announcement touches
 
+> Built, validation failed, not merged: the code is on the branch `research/catalyst-calendar-code`. See `docs/changelog/2026-12-23-catalyst-calendar.md`.
+
 **Date:** 2026-12-23
 **Status:** design, awaiting approval. No serving, band or model change.
 

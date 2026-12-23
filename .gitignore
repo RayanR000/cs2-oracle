@@ -11,7 +11,7 @@ backend/.env
 # Backend - Python
 .venv/
 .venv*/
-backend/venv
+backend/venv/
 backend/venv*/
 **/__pycache__/
 *.pyc

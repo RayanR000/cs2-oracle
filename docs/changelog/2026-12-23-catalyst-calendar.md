@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-23
 **Design:** `docs/specs/2026-12-23-catalyst-calendar-design.md` · **Plan:** `docs/plans/2026-12-23-catalyst-calendar.md`
-**Status:** code merged-ready but **not** in the nightly chain. Nothing reads the tags. No serving change.
+**Status:** record only. The code is on the branch `research/catalyst-calendar-code` (`86b1da3`), not in `main`; every
+`backend/` path below refers to that branch. Nothing reads the tags. No serving change.
 
 ## What was built
 
@@ -60,7 +61,8 @@ The tagger stays frozen while one is chosen.
 
 ## Decision (user, 2026-12-23)
 
-Recorded as-is. The code stays and is not wired nightly. Nothing is lost by waiting:
+Recorded, not wired nightly. The code was first going to stay in `main`; later the same day it was moved to
+`research/catalyst-calendar-code` to keep unused code out. Nothing is lost by waiting:
 `ingest_catalysts.py` rebuilds both files from the full Steam news history on every run.
 Revisit by re-running it and scoring a widening on the **live** forecast outcomes (clean prices,
 August 2026 onward) once about 10 real catalyst events have accrued, probably mid-2027.

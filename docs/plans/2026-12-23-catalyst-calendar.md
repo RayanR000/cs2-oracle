@@ -1,5 +1,7 @@
 # Catalyst Calendar Implementation Plan
 
+> Built, validation failed, not merged: the code is on the branch `research/catalyst-calendar-code`. See `docs/changelog/2026-12-23-catalyst-calendar.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Turn every Valve CS2 announcement into per-item tags `(item_slug, effective_day)`, backfilled to 2012, and validate them against historical collection jumps before anything reads them.
