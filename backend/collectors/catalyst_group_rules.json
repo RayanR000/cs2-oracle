@@ -1,0 +1,6 @@
+{
+  "_doc": "Catalyst calendar rules (docs/specs/2026-12-23-catalyst-calendar-design.md). groups come from reading Valve posts, never from the validation's untagged-jump list. map_names and common_words block short forms: a collection named after one matches only by its full name.",
+  "map_names": ["dust", "dust ii", "dust 2", "mirage", "inferno", "nuke", "train", "vertigo", "overpass", "cache", "cobblestone", "ancient", "anubis", "office", "italy", "assault", "aztec", "militia", "lake", "safehouse", "rush", "norse", "canals", "chop shop", "havana", "st. marc", "baggage", "bank", "shortdust", "gods and monsters", "alpha", "vertigo 2", "mirage 2021", "nuke 2018", "inferno 2018"],
+  "common_words": ["gallery", "fever", "recoil", "revolution", "spectrum", "glove", "gamma", "chroma", "horizon", "danger zone", "prisma", "fracture", "snakebite", "dreams & nightmares", "kilowatt", "genesis", "ascent", "boreal", "radiant", "arabesque", "spy tech", "achroma", "harlequin", "dead hand", "clutch", "breakout", "phoenix", "huntsman", "vanguard", "falchion", "shadow", "wildfire", "hydra", "operation", "community", "graphic design", "sport & field", "control", "havoc", "norse", "rising sun", "bravo", "esports", "winter offensive", "cs20", "shattered web", "broken fang", "riptide"],
+  "groups": []
+}
