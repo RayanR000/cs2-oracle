@@ -117,3 +117,36 @@ def match_names(text: str, targets: list[Target]) -> list[Match]:
         if best is not None:
             out.append(Match(t.target_id, t.target_type, "name", best.group(0)))
     return sorted(out, key=lambda m: m.target_id)
+
+
+_WEAR = re.compile(r" \((?:Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)$")
+_PREFIXES = ("★ ", "StatTrak™ ", "Souvenir ")
+
+
+def base_name(item_slug: str) -> str:
+    """'★ StatTrak™ Karambit | Fade (Minimal Wear)' -> 'Karambit | Fade'."""
+    name = _WEAR.sub("", item_slug.strip())
+    changed = True
+    while changed:
+        changed = False
+        for p in _PREFIXES:
+            if name.startswith(p):
+                name, changed = name[len(p) :], True
+    return name
+
+
+def slug_index(item_slugs) -> dict[str, list[str]]:
+    """base_name -> the item slugs that share it, each list sorted."""
+    idx: dict[str, list[str]] = {}
+    for s in sorted(set(item_slugs)):
+        idx.setdefault(base_name(s), []).append(s)
+    return idx
+
+
+def resolve_items(target: Target, item_slugs) -> list[str]:
+    """Every slug of the target's skins (all wears, StatTrak, Souvenir) plus the crate item."""
+    idx = item_slugs if isinstance(item_slugs, dict) else slug_index(item_slugs)
+    out: set[str] = set()
+    for name in target.skin_names + target.crate_names:
+        out.update(idx.get(base_name(name), ()))
+    return sorted(out)

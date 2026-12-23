@@ -1,6 +1,6 @@
 """Catalyst calendar: Valve posts -> item tags (docs/specs/2026-12-23-catalyst-calendar-design.md)."""
 
-from collectors.catalyst_calendar import Target, build_targets, match_names, plain_text
+from collectors.catalyst_calendar import Target, base_name, build_targets, match_names, plain_text, resolve_items, slug_index
 
 RULES = {"map_names": ["train", "dust", "cache"], "common_words": ["gallery"], "groups": []}
 
@@ -62,3 +62,40 @@ def test_one_match_per_target_with_matched_text():
 def test_target_is_frozen():
     t = Target("x", "crate", "X", ("x",), (), ())
     assert t.target_type == "crate"
+
+
+SLUGS = [
+    "AK-47 | AUTOEXEC (Factory New)",
+    "StatTrak™ AK-47 | AUTOEXEC (Field-Tested)",
+    "Souvenir AK-47 | AUTOEXEC (Minimal Wear)",
+    "AK-47 | AUTOEXEC Pro (Factory New)",
+    "★ Karambit | Fade (Factory New)",
+    "★ StatTrak™ Karambit | Fade (Minimal Wear)",
+    "Gallery Case",
+]
+
+
+def test_base_name_strips_prefixes_and_wear():
+    assert base_name("★ StatTrak™ Karambit | Fade (Minimal Wear)") == "Karambit | Fade"
+    assert base_name("Souvenir AK-47 | AUTOEXEC (Minimal Wear)") == "AK-47 | AUTOEXEC"
+    assert base_name("Gallery Case") == "Gallery Case"
+
+
+def test_all_variants_resolve_but_not_lookalikes():
+    t = Target("c", "collection", "X", ("x",), ("AK-47 | AUTOEXEC",), ())
+    assert resolve_items(t, SLUGS) == sorted(SLUGS[:3])
+
+
+def test_star_prefix_and_crate_item():
+    t = Target("k", "crate", "Gallery Case", ("gallery case",), ("Karambit | Fade",), ("Gallery Case",))
+    assert resolve_items(t, slug_index(SLUGS)) == sorted(
+        ["Gallery Case", "★ Karambit | Fade (Factory New)", "★ StatTrak™ Karambit | Fade (Minimal Wear)"]
+    )
+
+
+def test_crate_names_come_from_name_and_market_hash_name():
+    crate = dict(GALLERY, market_hash_name="Gallery Case", contains=[{"name": "AK-47 | AUTOEXEC"}], contains_rare=[{"name": "★ Karambit | Fade"}])
+    (t,) = build_targets([], [crate], RULES)
+    assert t.crate_names == ("Gallery Case",)
+    assert set(t.skin_names) == {"AK-47 | AUTOEXEC", "★ Karambit | Fade"}
+    assert "★ Karambit | Fade (Factory New)" in resolve_items(t, SLUGS)
