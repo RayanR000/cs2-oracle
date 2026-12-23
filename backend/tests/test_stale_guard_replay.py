@@ -98,19 +98,3 @@ def test_config_path_follows_replay_config_env(monkeypatch, tmp_path):
     other = tmp_path / "config.json"
     monkeypatch.setenv("REPLAY_CONFIG", str(other))
     assert config_path() == other
-
-
-def test_ship_ratio_max_sets_the_bar():
-    """A ratio of exactly 1.005 fails the guards' 1.00 bar and passes a 1.01 margin."""
-    rows = []
-    for arm, w in (("control", 0.100), ("guarded", 0.1005)):
-        for anchor in ["2026-11-02", "2026-11-05"]:
-            rows.append((arm, anchor, 3, "i0", 10.0, 10.0, 10.0 * (1 - w), 10.0 * (1 + w)))
-    s = pd.DataFrame(rows, columns=["arm", "anchor", "h", "item_id", "current", "mid", "low", "high"])
-    o = pd.DataFrame(
-        {"anchor": ["2026-11-02", "2026-11-05"], "h": [3, 3], "item_id": ["i0", "i0"], "realised": [10.5, 10.5]}
-    )
-    cfg = {"horizons": [3], "scoring": {"bootstrap": {"resamples": 20, "seed": 1, "block_anchors": {"3": 1}}}}
-    p = paired_frame(s, o)
-    assert score(p, cfg)["verdict"]["3"] == "FAIL"
-    assert score(p, {**cfg, "ship_ratio_max": 1.01})["verdict"]["3"] == "PASS"

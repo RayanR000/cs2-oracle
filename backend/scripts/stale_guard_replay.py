@@ -169,9 +169,7 @@ def score(paired: pd.DataFrame, cfg: dict) -> dict:
             )
             out["cells"].append(row)
         all_row = next(r for r in out["cells"] if r["h"] == h and r["tier"] == "ALL")
-        # The bar is the config's: 1.00 for the guards, a non-inferiority margin for a
-        # pure data correction (csfloat-cents-2026-12-23).
-        out["verdict"][str(h)] = "PASS" if all_row["is_ratio"] <= cfg.get("ship_ratio_max", 1.0) else "FAIL"
+        out["verdict"][str(h)] = "PASS" if all_row["is_ratio"] <= 1.0 else "FAIL"
     out["ship"] = all(v == "PASS" for v in out["verdict"].values())
     return out
 

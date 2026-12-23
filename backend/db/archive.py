@@ -28,47 +28,12 @@ canonical archive is the `cs2-oracle-data` repo and only CI can migrate it.
 from __future__ import annotations
 
 import functools
-import os
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 ARCHIVE_ROOT = Path(__file__).resolve().parent.parent.parent / "price-archive"
 
 PRICE_GLOB = "prices-*.parquet"
-
-#: The csmarketapi CSFloat backfill (imported 2026-09-20) is quoted in CENTS
-#: through 2025-09-08 and in dollars from 2025-09-09: 91x the backfill series
-#: before, 0.97x after, and the other six csmarketapi sources are 0.8-1.0x
-#: throughout. The data repo is append-only and CI-written, so the conversion
-#: lives here, on read, where every reader shares it. Mixed into the vote, the
-#: cents rows flip items between ~$100 and ~$10,000 and push 750 of 1,443
-#: >= $1 items out of training through `_flag_corrupt_items`.
-#: docs/changelog/2026-12-23-training-data-audit.md.
-CSFLOAT_CENTS_SOURCE = "csmarketapi_csfloat"
-CSFLOAT_CENTS_LAST_DAY = "2025-09-08"
-
-
-def csfloat_cents_fix_enabled() -> bool:
-    """Off unless ``CSFLOAT_CENTS_FIX=1``.
-
-    The preregistered replay failed (h=7 1.018, h=14 1.023 vs a 1.01 bar), so the
-    conversion is opt-in and production reads the raw rows, as before.
-    docs/changelog/2026-12-23-csfloat-cents-replay-fail.md.
-    """
-    return os.environ.get("CSFLOAT_CENTS_FIX", "0") == "1"
-
-
-def _mean_price_expr(present: set[str]) -> str:
-    """`mean_price`, with the CSFloat cents rows converted to dollars."""
-    base = f"CAST(mean_price AS {COLUMN_TYPES['mean_price']})"
-    if not csfloat_cents_fix_enabled() or not {"source", "day"} <= present:
-        return base
-    return (
-        f"CASE WHEN source = '{CSFLOAT_CENTS_SOURCE}' "
-        f"AND CAST(day AS DATE) <= DATE '{CSFLOAT_CENTS_LAST_DAY}' "
-        f"THEN {base} / 100 ELSE {base} END"
-    )
-
 
 #: Column order every prices file should be written in. `append_to_parquet.py`
 #: emits exactly this for a new month, and `normalize_price_schema.py` rewrites
@@ -228,13 +193,7 @@ def prices_relation(
         # files and TIMESTAMP_NS in the monthly ones, and callers compare it
         # against dates. Normalising here means they all see one type whether
         # or not the archive has been migrated yet.
-        (
-            f"{_mean_price_expr(present)} AS {c}"
-            if c == "mean_price" and c in present
-            else f"CAST({c} AS {COLUMN_TYPES[c]}) AS {c}"
-            if c in present
-            else f"NULL::{COLUMN_TYPES[c]} AS {c}"
-        )
+        (f"CAST({c} AS {COLUMN_TYPES[c]}) AS {c}" if c in present else f"NULL::{COLUMN_TYPES[c]} AS {c}")
         for c in wanted
     )
 

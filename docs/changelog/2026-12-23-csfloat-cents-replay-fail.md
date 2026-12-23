@@ -59,12 +59,13 @@ h=3), so they are noisier than the items the control kept. Training and calibrat
 on them makes the model worse on the items it is scored on. This replay cannot tell
 that apart from the subsample.
 
-## What changed in code
+## Where the code is
 
-`CSFLOAT_CENTS_FIX` is now **opt-in** (`=1`), off by default. Production reads the raw
-rows, as before this branch. The conversion, its tests and the voted-cache key (v14,
-flag in the key) stay so that an amendment can reuse them. The v14 bump invalidates
-the voted cache once.
+Nothing was merged to the live price reader. The conversion, the `CSFLOAT_CENTS_FIX` flag, the voted-cache
+v14 key, the config-driven ship bar and their tests are on the branch `research/csfloat-cents-code`
+(`3179a4f`), so an amendment can reuse them. Production reads the raw rows, as before.
+A flag for a failed fix was left out of `main` on purpose: env flags cannot be removed without a retrain.
+To reproduce the replay, use that branch; `main` has neither the flag nor `ship_ratio_max`.
 
 ## Next (each needs its own decision)
 
