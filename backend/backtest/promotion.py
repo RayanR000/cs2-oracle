@@ -67,6 +67,7 @@ def _overlap_by_date(rows_last, rows_gbm) -> dict:
 def _width_ok(width_delta: float | None, delta_coverage: PairedDailyInterval) -> bool:
     """The challenger may not win by changing the band.
 
+    `width_delta` is the median paired difference (last-price row minus GBM row), in pp.
     Wider than the champion by more than MAX_WIDTH_DELTA_PP: never (extra width buys coverage).
     Narrower by more than that: only if coverage is not lower (CI lower bound >= 0), because a
     narrower band that still covers at least as often is a better band, not a cheaper one. Equal
@@ -192,7 +193,13 @@ def evaluate_centre_promotion(
     )
     median_last = float(np.median(widths_last)) if widths_last else None
     median_gbm = float(np.median(widths_gbm)) if widths_gbm else None
-    width_delta = (median_last - median_gbm) if (median_last is not None and median_gbm is not None) else None
+    # Paired, like the error and coverage deltas: the median of per-row differences. The
+    # difference of the two marginal medians moves whenever the centres differ (each width is a
+    # percentage of its own centre, and cent rounding shifts which row is the median), so it read
+    # 0.0034 pp wider at h=30 while the median paired difference was 0.0. The two marginal medians
+    # are still reported. Amended 2026-12-22; see
+    # `docs/changelog/2026-12-22-gate-paired-width-and-h30-promotion.md`.
+    width_delta = float(np.median(np.subtract(widths_last, widths_gbm))) if widths_last else None
 
     if (
         delta_mae.upper is not None

@@ -345,6 +345,18 @@ def _write_forecasts(results, model_version, slug_to_id, today, model_config=Non
     forecast_rows = _build_forecast_rows(results, model_version, slug_to_id, today, forecast_date_override)
 
     if forecast_rows:
+        # Disclosure only: measured trailing coverage + a volatility flag per (horizon, tier). A failure
+        # here must never cost the forecast run, so every error leaves the columns NULL.
+        try:
+            import forecast_context
+
+            outcomes = forecast_context.load_outcomes()
+            if outcomes is None:
+                logger.warning("  forecast_context: outcomes unavailable; rows written without context columns")
+            else:
+                forecast_context.annotate_rows(forecast_rows, outcomes)
+        except Exception as exc:
+            logger.warning(f"  forecast_context annotation skipped: {exc}")
         # The single-file mirror carries the slug as well as the surrogate id: the price archive
         # keys on item_slug, so a forecast joins to its price history without a database.
         id_to_slug = {v: k for k, v in slug_to_id.items()}

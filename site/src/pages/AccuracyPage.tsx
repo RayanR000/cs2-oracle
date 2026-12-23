@@ -62,6 +62,12 @@ export function AccuracyPage() {
         Hit rates fall when the whole market becomes more volatile at once. The ranges are refit nightly on recent
         results, so the correction lags by about a week. A per-price-group correction went live on 16 Dec 2026.
       </p>
+      <p className="note">
+        Late December 2026: prices now ignore a marketplace's quotes when its whole feed has stopped updating (8 or more
+        days with almost nothing changed). Some feeds had been frozen for months, which made prices look calmer than
+        they were. Forecasts scored before the change
+        were scored on the old prices and are shown unchanged.
+      </p>
       <h2>Week by week</h2>
       {series.length === 0 ? (
         <p className="muted">Not enough scored weeks yet.</p>

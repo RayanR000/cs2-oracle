@@ -148,3 +148,20 @@ def test_wider_band_never_passes():
     dates = _dates(20)
     result = _evaluate(_rows(dates, err=1.0, width=10.1), _rows(dates, err=2.0, width=10.0))
     assert result.verdict == "UNRESOLVED"
+
+
+def test_width_delta_is_the_median_paired_difference():
+    # One pair in five differs by a rounding step; that pair is each arm's median row, so the
+    # marginal medians differ by 0.005 pp while the median paired difference is 0. The gate must
+    # read the paired figure, as it does for error and coverage (the 2026-12-22 h=30 case).
+    dates = _dates(20)
+    last, gbm = _rows(dates, err=1.0), _rows(dates, err=2.0)
+    widths_gbm = [38.0, 39.99, 40.0, 40.01, 42.0]
+    widths_last = [38.0, 39.99, 40.005, 40.01, 42.0]
+    for rl, rg in zip(last, gbm):
+        rl["width_pct"] = widths_last[rl["item_id"]]
+        rg["width_pct"] = widths_gbm[rg["item_id"]]
+    result = _evaluate(last, gbm)
+    assert result.median_width_last_pp - result.median_width_gbm_pp > 0.001
+    assert result.width_delta_pp == 0.0
+    assert result.verdict == "PASS_FOR_MANUAL_PROMOTION"
