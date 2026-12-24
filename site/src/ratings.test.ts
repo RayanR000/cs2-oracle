@@ -20,8 +20,16 @@ test('signedPct and tone agree on what counts as zero', () => {
 })
 
 test('the record line states a losing record as plainly as a winning one', () => {
-  expect(recordLine({ days: [], summary: { ...figures, n_days: 20, days_won: 3 } })).toBe(
+  expect(recordLine({ days: [], groups: {}, summary: { ...figures, n_days: 20, days_won: 3 } })).toBe(
     'Over the last 20 finished days, 40% of strong picks beat the market (50% would be a coin flip).',
   )
-  expect(recordLine({ days: [], summary: null })).toBe('No picks have finished their 7 days yet.')
+  expect(recordLine({ days: [], groups: {}, summary: null })).toBe('No picks have finished their 7 days yet.')
+})
+
+test('a price group reports its own record, never the overall one', () => {
+  const picks = { days: [], groups: { '3': { n_days: 9, beat: 0.45 } }, summary: { ...figures, n_days: 20, days_won: 3 } }
+  expect(recordLine(picks, '3')).toBe(
+    'Over the last 9 finished days, 45% of the strongest $20–100 skins beat the typical $20–100 skin (50% would be a coin flip).',
+  )
+  expect(recordLine(picks, '2')).toBe('No picks have finished their 7 days yet.')
 })

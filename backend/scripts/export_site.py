@@ -62,6 +62,9 @@ WIDE_LIVE_FROM = "2026-12-23"
 # Ratings stay private until the read passes (docs/research/2026-12-23-skin-ratings-preregistration.md).
 RATINGS_PUBLIC = False
 MOVERS = 10
+# Lists the home page's price filter shows, by tier. Provisional, from the fall replay: weak picks did not lag their
+# group above $5. The read's price-group rule decides the final set.
+GROUP_LISTS = {1: ("strongest", "weakest"), 2: ("strongest",), 3: ("strongest",)}
 PICK_DAYS = 30
 
 
@@ -223,22 +226,35 @@ def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows
 
 
 def add_ratings(items: list[dict], log: pd.DataFrame, fd: date) -> dict | None:
-    """Put each item's rating for *fd* on it and return movers.json. None when that night was not rated."""
+    """Put each item's rating for *fd* on it and return movers.json: {"all" or tier: {list name: items}}.
+    None when that night was not rated. A tier's lists are the top and bottom 10% of that tier alone."""
+    from scripts import item_ratings_read as rr
+
     today = log[pd.to_datetime(log["forecast_date"]) == pd.Timestamp(fd)]
     if today.empty:
         return None
     place = today["rank_pct"].rank(ascending=False, method="first").astype(int)
-    by_name = {n: (r, int(k)) for n, r, k in zip(today["item_slug"], today["rating"], place, strict=True)}
-    shown = []
+    ratings = {
+        n: {"label": r, "place": int(k), "of": len(today)}
+        for n, r, k in zip(today["item_slug"], today["rating"], place, strict=True)
+    }
+    rows = {}
     for it in items:
-        if it["name"] in by_name:
-            label, k = by_name[it["name"]]
-            it["rating"] = {"label": label, "place": k, "of": len(today)}
-            shown.append(it)
-    shown.sort(key=lambda it: it["rating"]["place"])
-    rows = [{**{k: it[k] for k in ("id", "name", "tier", "current_price")}, **it["rating"]} for it in shown]
-    strong, weak = ([r for r in rows if r["label"] == label] for label in ("strong", "weak"))
-    return {"strongest": strong[:MOVERS], "weakest": weak[::-1][:MOVERS]}
+        if it["name"] in ratings:
+            it["rating"] = ratings[it["name"]]
+            rows[it["name"]] = {k: it[k] for k in ("id", "name", "tier", "current_price")}
+
+    def lists(p: pd.DataFrame, keep: tuple[str, ...]) -> dict[str, list[dict]]:
+        p = p.sort_values("rank_pct", ascending=False)
+        picked = {"strongest": p[p["rank_pct"] > rr.TOP], "weakest": p[p["rank_pct"] <= rr.BOTTOM].iloc[::-1]}
+        return {k: [rows[n] for n in picked[k]["item_slug"] if n in rows][:MOVERS] for k in keep}
+
+    out = {"all": lists(today, ("strongest", "weakest"))}
+    for tier, keep in GROUP_LISTS.items():
+        group = rr.in_group(today, tier)
+        if len(group):
+            out[str(tier)] = lists(group, keep)
+    return out
 
 
 def build_picks(log: pd.DataFrame, official: pd.DataFrame, ids: dict[str, int]) -> dict:
@@ -249,11 +265,12 @@ def build_picks(log: pd.DataFrame, official: pd.DataFrame, ids: dict[str, int]) 
     day, made = pd.to_datetime(log["forecast_date"]), pd.to_datetime(log["created_at"])
     p = log.assign(forecast_date=day)[made < day + pd.Timedelta(rr.MAX_LOG_DELAY_DAYS, "D")]
     p = p.merge(official, on=["item_slug", "forecast_date"], how="left")
-    p = p[p["official"].notna()]
-    days = sorted(p["forecast_date"].unique())[-PICK_DAYS:]
+    days = sorted(p.loc[p["official"].notna(), "forecast_date"].unique())[-PICK_DAYS:]
     if not days:
-        return {"days": [], "summary": None}
+        return {"days": [], "summary": None, "groups": {}}
     p = p[p["forecast_date"].isin(days)]
+    by_group = {str(tier): rr.per_day(rr.in_group(p, tier), "official") for tier in GROUP_LISTS}
+    p = p[p["official"].notna()]
     t = rr.per_day(p, "official")
     out = []
     for d, row in t.iloc[::-1].iterrows():
@@ -268,7 +285,13 @@ def build_picks(log: pd.DataFrame, official: pd.DataFrame, ids: dict[str, int]) 
         figures = {k: round(float(row[k]), 4) for k in ("beat", "top", "market", "bottom")}
         out.append({"date": pd.Timestamp(d).date().isoformat(), **figures, **picks})
     mean = {k: round(float(t[k].mean()), 4) for k in ("beat", "top", "market", "bottom")}
-    return {"days": out, "summary": {"n_days": len(t), "days_won": int((t["spread"] > 0).sum()), **mean}}
+    return {
+        "days": out,
+        "summary": {"n_days": len(t), "days_won": int((t["spread"] > 0).sum()), **mean},
+        "groups": {
+            k: {"n_days": len(g), "beat": round(float(g["beat"].mean()), 4)} for k, g in by_group.items() if len(g)
+        },
+    }
 
 
 def write_site_data(

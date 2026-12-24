@@ -2,12 +2,13 @@
 export type Meta = { forecast_date: string; generated_at: string; n_items: number; ratings?: boolean }
 export type RatingLabel = 'strong' | 'above' | 'average' | 'below' | 'weak'
 export type Rating = { label: RatingLabel; place: number; of: number }
-export type Mover = ItemSummary & Rating
-export type Movers = { strongest: Mover[]; weakest: Mover[] }
+export type MoverLists = { strongest: ItemSummary[]; weakest?: ItemSummary[] }
+/** Keyed "all" or by price tier. A tier has no `weakest` when its weak picks have not proven out. */
+export type Movers = { all: MoverLists } & Record<string, MoverLists>
 export type Pick = { id: number | null; name: string; price: number; move: number }
 export type PickFigures = { beat: number; top: number; market: number; bottom: number }
 export type PickDay = PickFigures & { date: string; strong: Pick[]; weak: Pick[] }
-export type Picks = { days: PickDay[]; summary: (PickFigures & { n_days: number; days_won: number }) | null }
+export type Picks = { days: PickDay[]; summary: (PickFigures & { n_days: number; days_won: number }) | null; groups: Record<string, { n_days: number; beat: number }> }
 export type ItemSummary = { id: number; name: string; tier: number; current_price: number }
 export type Range = { low: number; high: number; low95?: number; high95?: number }
 export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range>; rating?: Rating }

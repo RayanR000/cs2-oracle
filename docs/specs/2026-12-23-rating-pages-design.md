@@ -19,6 +19,8 @@ Turning it on is a one-line PR, allowed only after the read in `docs/research/20
 ## Pages
 
 - **Home:** search, then the ten strongest and ten weakest skins, then one sentence on how past strong picks did.
+  A price filter (all, $1-5, $5-20, $20-100) re-ranks each group on its own, because about 90% of overall strong picks are $1-5
+  items. Each group shows its own record.
 - **Item:** the rating, what it means, its place that day, then the ranges. An unrated item says why.
 - **Accuracy:** share of strong picks that beat the market, typical moves of strong, market and weak, then every finished strong and weak
   pick by date, losers included. The range record follows.
@@ -31,8 +33,13 @@ Turning it on is a one-line PR, allowed only after the read in `docs/research/20
 - Picks logged late never count, and a missed night shows no ratings instead of old ones.
 - Daily figures come from the read's own scorer (`item_ratings_read.per_day`), so the page and the test cannot disagree.
 
+- The filter shows a group's list only if its picks held up there (`GROUP_LISTS`). In the replay weak picks did not lag their group
+  above $5, so $5-20 and $20-100 show no weakest list and say why.
+
 ## Before turning it on
 
+- Set `GROUP_LISTS` from the read's price-group rule. The current set comes from replayed dates.
+- An item page can still say "Weak" on a skin above $5, where weak ratings did not hold up. Decide that label from the same read.
 - The page scores picks on the official price only, because the site build has no per-venue prices. In the replay that was the kinder
   yardstick (68% against 63% on live venues). Publish the live figure too, or state it.
 - Say that the evidence is early: 20 overlapping days hold about three independent weeks.

@@ -288,9 +288,9 @@ def test_preview_writes_ratings(session, tmp_path, monkeypatch):
     read = lambda n: json.loads((tmp_path / "data" / n).read_text())  # noqa: E731
     assert read("meta.json")["ratings"] is True
     assert read("item/1.json")["rating"] == {"label": "strong", "place": 1, "of": 2}
-    assert [m["id"] for m in read("movers.json")["strongest"]] == [1]
-    assert read("movers.json")["weakest"] == []  # rated, but not an item the site shows
-    assert read("picks.json") == {"days": [], "summary": None}
+    assert [m["id"] for m in read("movers.json")["all"]["strongest"]] == [1]
+    assert read("movers.json")["all"]["weakest"] == []  # rated, but not an item the site shows
+    assert read("picks.json") == {"days": [], "summary": None, "groups": {}}
 
 
 def test_a_missed_night_shows_no_rating():
@@ -298,6 +298,20 @@ def test_a_missed_night_shows_no_rating():
     log = _log([(FD - dt.timedelta(days=1), "A", 1.0, "strong")])
     assert export_site.add_ratings(items, log, FD) is None
     assert "rating" not in items[0]
+
+
+def test_price_filter_ranks_each_group_alone_and_hides_unproven_lists():
+    n = 40  # cheap items hold every top place; the dear group's best is only average overall
+    names, price = [f"i{k}" for k in range(n)], [30.0] * 20 + [2.0] * 20
+    log = _log([(FD, name, (k + 1) / n, "average") for k, name in enumerate(names)]).assign(current_price=price)
+    items = [{"id": k, "name": names[k], "tier": 3 if k < 20 else 1, "current_price": price[k]} for k in range(n)]
+    m = export_site.add_ratings(items, log, FD)
+    assert {k: list(v) for k, v in m.items()} == {
+        "all": ["strongest", "weakest"], "1": ["strongest", "weakest"], "3": ["strongest"],
+    }  # fmt: skip
+    assert [x["id"] for x in m["all"]["strongest"]] == [39, 38, 37, 36]
+    assert [x["id"] for x in m["3"]["strongest"]] == [19, 18]
+    assert [x["id"] for x in m["1"]["weakest"]] == [20, 21]
 
 
 def _day_log(day):
@@ -315,6 +329,7 @@ def test_picks_keep_the_losers_and_the_market_beside_them():
     assert [x["name"] for x in day["weak"]] == ["i0", "i1"]
     assert day["beat"] == 0.5 and day["market"] == 0.0
     assert p["summary"]["n_days"] == 1 and p["summary"]["days_won"] == 0
+    assert p["groups"] == {"2": {"n_days": 1, "beat": 0.5}}  # every item here is $10
 
 
 def test_picks_skip_unfinished_and_late_days():

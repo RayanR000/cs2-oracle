@@ -53,6 +53,11 @@ h3 { font-size: 1rem; font-weight: 600; margin: 24px 0 0; }
 .badge.weak { background: var(--down); border-color: var(--down); color: var(--bg); }
 .rating { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 24px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .rating p { margin: 3px 0 0; max-width: 58ch; }
+.filter { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+.filter button { padding: 8px 14px; font: inherit; font-size: 0.9375rem; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.filter button:hover { color: var(--text); }
+.filter button[aria-pressed='true'] { color: var(--text); background: var(--surface); border-color: var(--muted); }
+.filter + div h2 { margin-top: 20px; }
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 .movers { list-style: none; padding: 0; margin: 0; }
 .movers a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--line); color: var(--text); font-size: 0.9375rem; }
