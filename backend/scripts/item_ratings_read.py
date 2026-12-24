@@ -78,7 +78,8 @@ def per_day(p: pd.DataFrame, move: str, rank: str = "rank_pct") -> pd.DataFrame:
                 "market": market,
                 "net": (1 + top).mean() * (1 - SELLER_FEE) - 1,
             }
-    t = pd.DataFrame.from_dict(out, orient="index").sort_index()
+    columns = ["beat", "lag", "top", "bottom", "market", "net"]  # present even when no day can be scored
+    t = pd.DataFrame.from_dict(out, orient="index", columns=columns).sort_index()
     return t.assign(spread=t["top"] - t["bottom"])
 
 
@@ -93,7 +94,7 @@ def groups(p: pd.DataFrame, move: str) -> dict[str, dict]:
     out = {}
     for tier, name in GROUPS.items():
         g = in_group(p, tier)
-        t = per_day(g, move) if g[move].notna().any() else pd.DataFrame()
+        t = per_day(g, move)
         if len(t):
             out[name] = {
                 "days": len(t),

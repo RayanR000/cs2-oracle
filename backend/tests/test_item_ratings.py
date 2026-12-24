@@ -196,6 +196,8 @@ def test_groups_are_reported_and_never_decide():
     assert "within $5-20 (report only" in rr.render(before, "T")
     small = p.groupby("forecast_date").head(30)  # 15 of each group a day
     assert rr.groups(small, "official") == {}
+    unscored = p.assign(official=p["official"].where(p["current_price"] == 2.0))
+    assert set(rr.groups(unscored, "official")) == {"$1-5"}
     before["official"]["groups"]["$1-5"]["beat"] = (0.0, 0.0, 0.0)
     assert rr.failures(before) == []
 
