@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from pathlib import Path
 
+import pandas as pd
 import pytest
 from db import ops_store
 from scripts import export_site
@@ -248,3 +250,91 @@ def test_accuracy_reports_walk_forward_95_hit_rate(session):
     assert acc["by_tier"]["3"]["2"] == pytest.approx(0.8)
     assert acc["by_tier_95"]["3"]["2"] == pytest.approx(1.0)
     assert acc["wide"]["live_from"] == export_site.WIDE_LIVE_FROM
+
+
+# --- ratings, private until switched on (docs/specs/2026-12-23-rating-pages-design.md) ----------
+
+
+def _log(rows):
+    """rows: (forecast_date, item name, rank_pct, rating)."""
+    log = pd.DataFrame(rows, columns=["forecast_date", "item_slug", "rank_pct", "rating"])
+    log["forecast_date"] = pd.to_datetime(log["forecast_date"])
+    return log.assign(current_price=10.0, created_at=log["forecast_date"] + pd.Timedelta(27, "h"))
+
+
+def _moves(log, moves):
+    return log[["forecast_date", "item_slug"]].assign(official=moves)
+
+
+def test_ratings_are_off_and_the_workflow_cannot_preview_them():
+    assert export_site.RATINGS_PUBLIC is False
+    site = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "site.yml"
+    assert "preview-ratings" not in site.read_text()
+
+
+def test_nothing_in_the_public_files_mentions_a_rating_while_off(session, tmp_path, monkeypatch):
+    _seed_forecasts(session)
+    monkeypatch.setattr(export_site, "load_ratings", lambda: pytest.fail("the private log was read"))
+    assert export_site.main(["--out", str(tmp_path / "data")]) == 0
+    files = [p for p in (tmp_path / "data").rglob("*") if p.is_file()]
+    assert files and not [p for p in files if "rating" in p.read_text() or p.name in ("movers.json", "picks.json")]
+
+
+def test_preview_writes_ratings(session, tmp_path, monkeypatch):
+    _seed_forecasts(session)
+    log = _log([(FD, "AK-47 | Redline (Field-Tested)", 1.0, "strong"), (FD, "Not Shown", 0.5, "weak")])
+    monkeypatch.setattr(export_site, "load_ratings", lambda: (log, _moves(log, [None, None])))
+    assert export_site.main(["--out", str(tmp_path / "data"), "--preview-ratings"]) == 0
+    read = lambda n: json.loads((tmp_path / "data" / n).read_text())  # noqa: E731
+    assert read("meta.json")["ratings"] is True
+    assert read("item/1.json")["rating"] == {"label": "strong", "place": 1, "of": 2}
+    assert [m["id"] for m in read("movers.json")["all"]["strongest"]] == [1]
+    assert read("movers.json")["all"]["weakest"] == []  # rated, but not an item the site shows
+    assert read("picks.json") == {"days": [], "summary": None, "groups": {}}
+
+
+def test_a_missed_night_shows_no_rating():
+    items = [{"id": 1, "name": "A", "tier": 1, "current_price": 2.0}]
+    log = _log([(FD - dt.timedelta(days=1), "A", 1.0, "strong")])
+    assert export_site.add_ratings(items, log, FD) is None
+    assert "rating" not in items[0]
+
+
+def test_price_filter_ranks_each_group_alone_and_hides_unproven_lists():
+    n = 40  # cheap items hold every top place; the dear group's best is only average overall
+    names, price = [f"i{k}" for k in range(n)], [30.0] * 20 + [2.0] * 20
+    log = _log([(FD, name, (k + 1) / n, "average") for k, name in enumerate(names)]).assign(current_price=price)
+    items = [{"id": k, "name": names[k], "tier": 3 if k < 20 else 1, "current_price": price[k]} for k in range(n)]
+    m = export_site.add_ratings(items, log, FD)
+    assert {k: list(v) for k, v in m.items()} == {
+        "all": ["strongest", "weakest"], "1": ["strongest", "weakest"], "3": ["strongest"],
+    }  # fmt: skip
+    assert [x["id"] for x in m["all"]["strongest"]] == [39, 38, 37, 36]
+    assert [x["id"] for x in m["3"]["strongest"]] == [19, 18]
+    assert [x["id"] for x in m["1"]["weakest"]] == [20, 21]
+
+
+def _day_log(day):
+    names = [f"i{k}" for k in range(20)]
+    label = ["weak"] * 2 + ["average"] * 16 + ["strong"] * 2
+    return _log([(day, n, (k + 1) / 20, label[k]) for k, n in enumerate(names)])
+
+
+def test_picks_keep_the_losers_and_the_market_beside_them():
+    log = _day_log(dt.date(2026, 12, 1))
+    moves = [0.05, 0.04] + [0.0] * 16 + [-0.10, 0.02]  # one strong pick lost badly, both weak ones won
+    p = export_site.build_picks(log, _moves(log, moves), {"i19": 7})
+    day = p["days"][0]
+    assert [(x["name"], x["move"], x["id"]) for x in day["strong"]] == [("i19", 0.02, 7), ("i18", -0.1, None)]
+    assert [x["name"] for x in day["weak"]] == ["i0", "i1"]
+    assert day["beat"] == 0.5 and day["market"] == 0.0
+    assert p["summary"]["n_days"] == 1 and p["summary"]["days_won"] == 0
+    assert p["groups"] == {"2": {"n_days": 1, "beat": 0.5}}  # every item here is $10
+
+
+def test_picks_skip_unfinished_and_late_days():
+    done, late, open_ = (_day_log(dt.date(2026, 12, d)) for d in (1, 2, 3))
+    late["created_at"] += pd.Timedelta(5, "D")
+    log = pd.concat([done, late, open_], ignore_index=True)
+    moves = _moves(log, 0.01)[log["forecast_date"] < pd.Timestamp("2026-12-03")]
+    assert [d["date"] for d in export_site.build_picks(log, moves, {})["days"]] == ["2026-12-01"]

@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { formatDate, formatUsd, loadAccuracy, loadItem, TIER_LABEL, type Accuracy, type ItemDetail } from '../data'
+import { RatingBadge } from '../components/RatingBadge'
+import { ratingLine } from '../ratings'
 import { accuracyLine, rangeRows } from '../rows'
+import { useRatings } from '../useRatings'
 
 export function Item() {
+  const ratings = useRatings()
   const id = Number(useParams().id)
   const [item, setItem] = useState<ItemDetail | null | 'missing'>(null)
   const [acc, setAcc] = useState<Accuracy | null>(null)
@@ -29,6 +33,16 @@ export function Item() {
       <p className="lede">
         <span className="price">{formatUsd(item.current_price)}</span> · {TIER_LABEL[item.tier]} · as of {formatDate(item.forecast_date)}
       </p>
+      {item.rating && (
+        <div className="rating">
+          <RatingBadge label={item.rating.label} />
+          <p>
+            {ratingLine(item.rating)}{' '}
+            <span className="muted">In a falling market, a strong skin can still lose value.</span>
+          </p>
+        </div>
+      )}
+      {ratings && !item.rating && <p className="note">Not rated today: too few marketplaces quoted it, or it has no 7-day forecast.</p>}
       <table className="ranges">
         <thead>
           <tr>

@@ -9,6 +9,10 @@ docs/specs/2026-12-16-public-site-design.md. Reads the ops partitions; writes, i
   accuracy.json   dollar-basis hit rate by horizon and tier over the last 30 scored dates, plus a weekly series,
                   and the walk-forward hit rate of the 95% range ("by_tier_95")
 
+With RATINGS_PUBLIC (off), also: each rated item's "rating", movers.json (strongest and weakest) and picks.json
+(every finished strong and weak pick against the market). While it is off none of that is written, because the
+exported files are public and the log is not. docs/specs/2026-12-23-rating-pages-design.md.
+
 The 95% range is display-side: the served 80% band widened in log space about its geometric centre by a
 per-(horizon, tier) factor fitted on outcomes already resolved. No model change.
 docs/changelog/2026-12-23-site-95-range.md.
@@ -54,6 +58,14 @@ WIDE_MIN_ROWS = 200
 # First forecast date the 95% range was published. Its hit rate before this date is a replay of the
 # same walk-forward rule on past forecasts, and the site says so.
 WIDE_LIVE_FROM = "2026-12-23"
+
+# Ratings stay private until the read passes (docs/research/2026-12-23-skin-ratings-preregistration.md).
+RATINGS_PUBLIC = False
+MOVERS = 10
+# Lists the home page's price filter shows, by tier. Provisional, from the fall replay: weak picks did not lag their
+# group above $5. The read's price-group rule decides the final set.
+GROUP_LISTS = {1: ("strongest", "weakest"), 2: ("strongest",), 3: ("strongest",)}
+PICK_DAYS = 30
 
 
 def _day(v) -> date:
@@ -213,11 +225,92 @@ def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows
     }
 
 
-def write_site_data(out_dir: Path, read: Callable[[str], list]) -> dict[str, int]:
-    """Write every file into a temp dir, then swap it over *out_dir*. Raises when there is nothing to show."""
+def add_ratings(items: list[dict], log: pd.DataFrame, fd: date) -> dict | None:
+    """Put each item's rating for *fd* on it and return movers.json: {"all" or tier: {list name: items}}.
+    None when that night was not rated. A tier's lists are the top and bottom 10% of that tier alone."""
+    from scripts import item_ratings_read as rr
+
+    today = log[pd.to_datetime(log["forecast_date"]) == pd.Timestamp(fd)]
+    if today.empty:
+        return None
+    place = today["rank_pct"].rank(ascending=False, method="first").astype(int)
+    ratings = {
+        n: {"label": r, "place": int(k), "of": len(today)}
+        for n, r, k in zip(today["item_slug"], today["rating"], place, strict=True)
+    }
+    rows = {}
+    for it in items:
+        if it["name"] in ratings:
+            it["rating"] = ratings[it["name"]]
+            rows[it["name"]] = {k: it[k] for k in ("id", "name", "tier", "current_price")}
+
+    def lists(p: pd.DataFrame, keep: tuple[str, ...]) -> dict[str, list[dict]]:
+        p = p.sort_values("rank_pct", ascending=False)
+        picked = {"strongest": p[p["rank_pct"] > rr.TOP], "weakest": p[p["rank_pct"] <= rr.BOTTOM].iloc[::-1]}
+        return {k: [rows[n] for n in picked[k]["item_slug"] if n in rows][:MOVERS] for k in keep}
+
+    out = {"all": lists(today, ("strongest", "weakest"))}
+    for tier, keep in GROUP_LISTS.items():
+        group = rr.in_group(today, tier)
+        if len(group):
+            out[str(tier)] = lists(group, keep)
+    return out
+
+
+def build_picks(log: pd.DataFrame, official: pd.DataFrame, ids: dict[str, int]) -> dict:
+    """Every strong and weak pick of the last PICK_DAYS finished days, with the market's move beside it.
+    The daily figures come from the read's own scorer, so the page cannot drift from the test."""
+    from scripts import item_ratings_read as rr
+
+    day, made = pd.to_datetime(log["forecast_date"]), pd.to_datetime(log["created_at"])
+    p = log.assign(forecast_date=day)[made < day + pd.Timedelta(rr.MAX_LOG_DELAY_DAYS, "D")]
+    p = p.merge(official, on=["item_slug", "forecast_date"], how="left")
+    days = sorted(p.loc[p["official"].notna(), "forecast_date"].unique())[-PICK_DAYS:]
+    if not days:
+        return {"days": [], "summary": None, "groups": {}}
+    p = p[p["forecast_date"].isin(days)]
+    by_group = {str(tier): rr.per_day(rr.in_group(p, tier), "official") for tier in GROUP_LISTS}
+    p = p[p["official"].notna()]
+    t = rr.per_day(p, "official")
+    out = []
+    for d, row in t.iloc[::-1].iterrows():
+        g = p[p["forecast_date"] == d].sort_values("rank_pct", ascending=False)
+        picks = {
+            side: [
+                {"id": ids.get(n), "name": n, "price": round(float(c), 2), "move": round(float(m), 4)}
+                for n, c, m in zip(q["item_slug"], q["current_price"], q["official"], strict=True)
+            ]
+            for side, q in (("strong", g[g["rating"] == "strong"]), ("weak", g[g["rating"] == "weak"].iloc[::-1]))
+        }
+        figures = {k: round(float(row[k]), 4) for k in ("beat", "top", "market", "bottom")}
+        out.append({"date": pd.Timestamp(d).date().isoformat(), **figures, **picks})
+    mean = {k: round(float(t[k].mean()), 4) for k in ("beat", "top", "market", "bottom")}
+    return {
+        "days": out,
+        "summary": {"n_days": len(t), "days_won": int((t["spread"] > 0).sum()), **mean},
+        "groups": {
+            k: {"n_days": len(g), "beat": round(float(g["beat"].mean()), 4)} for k, g in by_group.items() if len(g)
+        },
+    }
+
+
+def write_site_data(
+    out_dir: Path,
+    read: Callable[[str], list],
+    ratings: tuple[pd.DataFrame, pd.DataFrame] | None = None,
+) -> dict[str, int]:
+    """Write every file into a temp dir, then swap it over *out_dir*. Raises when there is nothing to show.
+    *ratings* is (log, official moves); without it no file mentions a rating."""
     fd, items = build_items(read)
     if fd is None or not items:
         raise RuntimeError("no forecasts")
+    extra = {}
+    if ratings is not None:
+        log, official = ratings
+        movers = add_ratings(items, log, fd)
+        if movers:
+            extra["movers.json"] = movers
+        extra["picks.json"] = build_picks(log, official, {it["name"]: it["id"] for it in items})
     acc = build_accuracy(read)
     out_dir = Path(out_dir)
     out_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -228,6 +321,7 @@ def write_site_data(out_dir: Path, read: Callable[[str], list]) -> dict[str, int
             "forecast_date": fd.isoformat(),
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "n_items": len(items),
+            **({"ratings": True} if ratings is not None else {}),
         }
         (tmp / "meta.json").write_text(json.dumps(meta))
         index = [{k: it[k] for k in ("id", "name", "tier", "current_price")} for it in items]
@@ -237,6 +331,8 @@ def write_site_data(out_dir: Path, read: Callable[[str], list]) -> dict[str, int
                 json.dumps({**it, "forecast_date": fd.isoformat()}, ensure_ascii=False)
             )
         (tmp / "accuracy.json").write_text(json.dumps(acc))
+        for name, body in extra.items():
+            (tmp / name).write_text(json.dumps(body, ensure_ascii=False))
         if out_dir.exists():
             shutil.rmtree(out_dir)
         os.replace(tmp, out_dir)
@@ -247,15 +343,26 @@ def write_site_data(out_dir: Path, read: Callable[[str], list]) -> dict[str, int
     return {"items": len(items), "accuracy_cells": cells}
 
 
+def load_ratings() -> tuple[pd.DataFrame, pd.DataFrame]:
+    from db import parquet
+
+    from scripts import item_ratings, item_ratings_read
+
+    root = parquet.OPS_DIR.parent
+    return item_ratings.read_log(root), item_ratings_read.official_move(root)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--preview-ratings", action="store_true", help="local preview only: write the private ratings")
     args = ap.parse_args(argv)
     from db import ops_store
 
     read = ops_store.reader(("item_forecasts", "forecast_outcomes", "items"))
     try:
-        counts = write_site_data(args.out, read)
+        ratings = load_ratings() if RATINGS_PUBLIC or args.preview_ratings else None
+        counts = write_site_data(args.out, read, ratings)
     except RuntimeError as e:
         print(f"export_site: {e}; previous output left in place", file=sys.stderr)
         return 1

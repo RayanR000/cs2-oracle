@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { formatUsd, loadItems, TIER_LABEL, type ItemSummary } from '../data'
+import { MoversList } from '../components/MoversList'
 import { searchItems } from '../search'
+import { useRatings } from '../useRatings'
 
 export function Home() {
+  const ratings = useRatings()
   const [items, setItems] = useState<ItemSummary[] | null>(null)
   const [error, setError] = useState(false)
   const [q, setQ] = useState('')
@@ -14,10 +17,11 @@ export function Home() {
 
   return (
     <section className="home">
-      <h1>Where will this skin's price land?</h1>
+      <h1>{ratings ? 'Which skins look strongest this week?' : "Where will this skin's price land?"}</h1>
       <p className="lede">
-        Search an item to see the range its price should fall in over the next 3, 7, 14 and 30 days, and how often
-        our past ranges were right.
+        {ratings
+          ? 'Skins are rated against the market for the next 7 days. Search one to see its rating and the range its price should fall in.'
+          : 'Search an item to see the range its price should fall in over the next 3, 7, 14 and 30 days, and how often our past ranges were right.'}
       </p>
       <input
         className="search"
@@ -41,6 +45,7 @@ export function Home() {
           </li>
         ))}
       </ul>
+      {ratings && !q.trim() && <MoversList />}
       {!q.trim() && (
         <p className="muted small">
           Only items worth $1 or more are covered. <Link to="/accuracy">See how accurate the ranges have been →</Link>
