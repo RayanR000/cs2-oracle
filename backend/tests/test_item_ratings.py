@@ -141,7 +141,12 @@ def _picks(signal: float, n_days=20, n=100) -> pd.DataFrame:
         rank = rng.permutation(np.arange(1, n + 1)) / n
         move = signal * (rank - 0.5) + rng.normal(0, 0.03, n)
         noise = {k: rng.normal(size=n) for k in rr.RIVALS}
-        parts.append(pd.DataFrame({"forecast_date": d, "rank_pct": rank, "official": move, "live": move, **noise}))
+        price = np.resize([2.0, 10.0], n)  # two price groups of 50
+        parts.append(
+            pd.DataFrame(
+                {"forecast_date": d, "rank_pct": rank, "current_price": price, "official": move, "live": move, **noise}
+            )
+        )
     return pd.concat(parts, ignore_index=True)
 
 
@@ -163,6 +168,36 @@ def test_losing_to_the_served_centre_fails():
     p = _picks(0.10)
     p["base_served_centre"] = p["official"]
     assert any("served centre" in f for f in rr.evaluate(p)["failed"])
+
+
+def test_a_price_group_is_ranked_and_judged_only_against_itself():
+    p = _picks(0.10, n_days=1)
+    cheap = p["current_price"] == 2.0
+    p.loc[cheap, "rank_pct"] = 0.5 + p.loc[cheap, "rank_pct"] / 2  # every overall top pick is now a cheap item
+    p.loc[~cheap, "rank_pct"] = p.loc[~cheap, "rank_pct"] / 2
+    p.loc[cheap, "official"] += 1.0
+    g = rr.in_group(p, 2)
+    assert set(g["current_price"]) == {10.0} and (g["rank_pct"] > rr.TOP).sum() == 5
+    assert rr.per_day(g, "official")["market"].iloc[0] == p.loc[~cheap, "official"].median()
+
+
+def test_lag_counts_weak_picks_below_the_market():
+    p = pd.DataFrame(
+        {"forecast_date": ASOF, "rank_pct": np.arange(1, 21) / 20, "m": [-1.0, 5.0, *[0.0] * 16, 2.0, -3.0]}
+    )
+    t = rr.per_day(p, "m").iloc[0]
+    assert t["beat"] == 0.5 and t["lag"] == 0.5
+
+
+def test_groups_are_reported_and_never_decide():
+    p = _picks(0.10)
+    before = rr.evaluate(p)
+    assert set(before["official"]["groups"]) == {"$1-5", "$5-20"}  # none in $20-100
+    assert "within $5-20 (report only" in rr.render(before, "T")
+    small = p.groupby("forecast_date").head(30)  # 15 of each group a day
+    assert rr.groups(small, "official") == {}
+    before["official"]["groups"]["$1-5"]["beat"] = (0.0, 0.0, 0.0)
+    assert rr.failures(before) == []
 
 
 def _log(n_days, delay_h=27, version=ir.VERSION):

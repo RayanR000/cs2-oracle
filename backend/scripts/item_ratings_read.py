@@ -24,7 +24,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from backtest.scoring import excluded_forecast_date
+from backtest.scoring import excluded_forecast_date, price_tier
 from db import ops_store
 
 from scripts import item_ratings as ir
@@ -39,6 +39,9 @@ BAR_BEAT = 0.55
 YARDSTICKS = ("official", "live")
 RIVALS = ("base_served_centre", "base_gap", "base_reversal")
 SELLER_FEE = 0.02  # CSFloat, backtest/friction.py
+# Reported only, never part of the verdict: picks ranked inside their own price group, against that group's median.
+GROUPS = {1: "$1-5", 2: "$5-20", 3: "$20-100"}
+MIN_GROUP = 20  # items a group needs on a day, so its top 10% is at least two
 
 
 def official_move(archive_dir: Path) -> pd.DataFrame:
@@ -61,7 +64,7 @@ def attach(picks: pd.DataFrame, quotes: pd.DataFrame, official: pd.DataFrame) ->
 
 
 def per_day(p: pd.DataFrame, move: str, rank: str = "rank_pct") -> pd.DataFrame:
-    """One row a day: share of top picks above the day's median item, and top, bottom and market medians."""
+    """One row a day: share of top picks above and of bottom picks below the day's median item, and the medians."""
     q = p[p[move].notna() & p[rank].notna()]
     out = {}
     for d, g in q.groupby("forecast_date"):
@@ -69,6 +72,7 @@ def per_day(p: pd.DataFrame, move: str, rank: str = "rank_pct") -> pd.DataFrame:
         if len(top) and len(bottom):
             out[d] = {
                 "beat": (top > market).mean(),
+                "lag": (bottom < market).mean(),
                 "top": top.median(),
                 "bottom": bottom.median(),
                 "market": market,
@@ -76,6 +80,27 @@ def per_day(p: pd.DataFrame, move: str, rank: str = "rank_pct") -> pd.DataFrame:
             }
     t = pd.DataFrame.from_dict(out, orient="index").sort_index()
     return t.assign(spread=t["top"] - t["bottom"])
+
+
+def in_group(p: pd.DataFrame, tier: int) -> pd.DataFrame:
+    """The picks of one price group, re-ranked within it; days with under MIN_GROUP of them are dropped."""
+    g = p[p["current_price"].map(price_tier) == tier]
+    day = g.groupby("forecast_date")["rank_pct"]
+    return g.assign(rank_pct=day.rank(pct=True, method="first"))[day.transform("size") >= MIN_GROUP]
+
+
+def groups(p: pd.DataFrame, move: str) -> dict[str, dict]:
+    out = {}
+    for tier, name in GROUPS.items():
+        g = in_group(p, tier)
+        t = per_day(g, move) if g[move].notna().any() else pd.DataFrame()
+        if len(t):
+            out[name] = {
+                "days": len(t),
+                "items": len(g) / g["forecast_date"].nunique(),
+                **{k: interval(t[k].to_numpy()) for k in ("beat", "lag", "spread")},
+            }
+    return out
 
 
 def interval(v: np.ndarray) -> tuple[float, float, float]:
@@ -118,6 +143,7 @@ def evaluate(p: pd.DataFrame) -> dict:
             "placebo95": placebo(p, m),
             **{k: float(t[k].mean()) for k in ("top", "market", "bottom", "net")},
             "rivals": {},
+            "groups": groups(p, m),
         }
         for rival in RIVALS:
             ranks = p.groupby("forecast_date")[rival].rank(pct=True, method="average")
@@ -181,6 +207,13 @@ def render(res: dict, title: str) -> str:
             f"top mean after a 2% fee {100 * r['net']:+.2f}%",
             "  rivals (beat rate, spread): "
             + ", ".join(f"{k[5:]} {100 * v[0]:.1f}% {100 * v[1]:+.2f}pp" for k, v in r["rivals"].items()),
+            *(
+                f"  within {k} (report only, {g['days']} days, {g['items']:.0f} items a day): top beats it "
+                f"{100 * g['beat'][0]:.1f}% [{100 * g['beat'][1]:.1f}, {100 * g['beat'][2]:.1f}], bottom lags it "
+                f"{100 * g['lag'][0]:.1f}% [{100 * g['lag'][1]:.1f}, {100 * g['lag'][2]:.1f}], top - bottom "
+                f"{100 * g['spread'][0]:+.2f}pp [{100 * g['spread'][1]:+.2f}, {100 * g['spread'][2]:+.2f}]"
+                for k, g in r["groups"].items()
+            ),
         ]
     return "\n".join([*lines, f"verdict: {res['verdict']}", *(f"  failed: {f}" for f in res["failed"])])
 
