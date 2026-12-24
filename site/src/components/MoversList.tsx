@@ -52,7 +52,7 @@ export function MoversList() {
           ? `Ranked only against other ${group} skins, so an item's own rating, which compares it with every skin, can differ. `
           : 'Ratings compare skins with each other over the next 7 days. '}
         {!weakest && `There is no weakest list here because our weak picks at ${group} have not reliably lagged. `}
-        When the whole market falls, a strong skin can still lose value. {picks && recordLine(picks, tier)} <Link to="/accuracy">See every past pick →</Link>
+        When the whole market falls, a strong skin can still lose value. {picks && recordLine(picks, tier)} <Link to="/accuracy">{group ? 'See past picks across all prices →' : 'See every past pick →'}</Link>
       </p>
     </>
   )
