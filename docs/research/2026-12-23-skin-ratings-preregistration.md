@@ -40,6 +40,16 @@ direction. A strong item can fall, and in the replay it usually did.
 | rival: 7-day reversal | 55.1%, +1.89pp | 55.3%, +2.10pp |
 | top picks, mean after a 2% fee | -1.44% | -2.25% |
 
+- **Within price groups, same replay.** Picks re-ranked inside their group and compared with that group's median item. "Lags" is
+  the share of bottom picks below it. The lag figure was added after seeing the negative $20-100 spread.
+
+| group (items a day) | top beats it, official / live | bottom lags it, official / live | top minus bottom, official / live |
+|---|---|---|---|
+| $1-5 (570) | 66.0% / 61.8% | 63.1% / 60.5% | +3.97 / +3.20pp |
+| $5-20 (172) | 66.9% / 62.0% | 56.0% [49.3, 66.4] / 53.3% [47.1, 64.0] | +1.78 / +0.89pp |
+| $20-100 (59) | 70.7% / 60.8% | 42.5% [28.8, 55.1] / 42.5% [29.5, 57.5] | -2.32 / -2.88pp |
+
+  Strong picks held up in all three groups. Weak picks held up only in $1-5; in $20-100 they beat the strong ones.
 - **Most of the edge is the ask gap.** On live venues the model adds about 3pp of beat rate and little spread over sorting by
   the gap alone.
 - **It did not make money.** The market fell in the replay and top picks fell less.
@@ -65,7 +75,15 @@ direction. A strong item can fall, and in the replay it usually did.
 4. the beat rate is above the 95th percentile of ranks shuffled within the day;
 5. the beat rate is above the served centre's.
 
-Anything else is FAIL. The gap and reversal rivals and the after-fee return are reported and do not decide it.
+Anything else is FAIL. The gap and reversal rivals, the after-fee return and the price groups are reported and do not decide it.
+
+**Price groups** ($1-5, $5-20, $20-100 at the logged price; days with under 20 items in a group are skipped) only decide which
+lists the home page's price filter shows, and only after a PASS:
+
+- a group's "strongest" list needs the lower bound of its top beat rate above 50% on both yardsticks;
+- a group's "weakest" list needs the lower bound of its bottom lag rate above 50% on both yardsticks.
+
+A list that misses its bar is not shown. A group good enough on its own does not rescue a FAIL.
 
 ## What each outcome authorizes
 
