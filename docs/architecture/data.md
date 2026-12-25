@@ -368,7 +368,7 @@ no longer resolves. See `docs/changelog/2026-08-01-deterministic-backtest.md`.
 ### Daily run
 
 ```
-Aggregator Market Update — dispatched 23:17 UTC by a Railway cron (GitHub cron is the backup)
+Aggregator Market Update — 23:00 UTC (18:17 cron that waits, 23:17 cron as backup)
   ├─ Resolve snapshot date  (collectors/snapshot_date.py → AGGREGATOR_SNAPSHOT_DATE)
   ├─ run_task.py aggregate
   │    ├─ 7 CSGOTrader price endpoints + exchange_rates.json

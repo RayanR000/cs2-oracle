@@ -36,9 +36,9 @@ never a direction. **There is no API** since Phase 4 PR 5 (`docs/changelog/2026-
 - `.claude/rules/` — backend subsystem detail, scoped by path so it loads only when you touch
   the matching files. Indexed in `backend/AGENTS.md`.
 - `.github/workflows/` — daily chain: Aggregator → Price Forecast → Backtest Accuracy, each
-  chained off the previous run's success. The Aggregator is dispatched at 23:17 UTC by a Railway
-  cron (`cs2-oracle-trigger`); GitHub's own schedule is a backup that cancels itself if the
-  dispatch already ran (PR #151). If nightly runs stop, check the Railway token's expiry first.
+  chained off the previous run's success. The Aggregator's 18:17 UTC cron
+  waits in its `guard` job until 23:00 (GitHub starts crons hours late); a 23:17 cron is the
+  backup and cancels itself if the night is already covered.
 
 ## Commands
 
