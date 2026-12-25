@@ -12,12 +12,12 @@ on:
     # cron delay, keeps timestamps on the same calendar day as the prices,
     # and leaves time for the forecast chain (runs ~01:00 UTC).
     #
-    # Since 2026-12-03 this cron is only the BACKUP. A Railway cron service
-    # (project cs2-oracle-trigger, service aggregator-trigger) calls
-    # workflow_dispatch at 23:17 UTC, which starts within seconds; GitHub's
-    # own cron still ran 4-19h late at :17 during the 12-02 Actions incident.
-    # The `guard` job cancels this cron's run when that dispatch already
-    # happened, so a late cron never runs the night twice.
+    # GitHub starts these 2.5-4.5h late on a normal night (up to 19h in an
+    # incident). So the first cron is set early on purpose: its `guard` job
+    # waits until 23:00 UTC, then collects. The second is the backup; `guard`
+    # cancels it when the night is already covered. This replaced the Railway
+    # trigger, whose trial expired on 2026-12-21.
+    - cron: '17 18 * * *'
     - cron: '17 23 * * *'
   workflow_dispatch: # Allow manual trigger
     inputs:
@@ -47,9 +47,10 @@ permissions:
   contents: read # archive now lives in the cs2-oracle-data repo (pushed via CS2_DATA_REPO_TOKEN)
 
 jobs:
-  # Scheduled runs only: if a workflow_dispatch run (the Railway trigger, or a
-  # manual one) already started since the most recent 23:00 UTC, this night is
-  # covered, so cancel this run. Cancel, not skip: a run whose jobs are all
+  # Scheduled runs only. A night runs from 18:00 UTC to 18:00 UTC. If an earlier
+  # scheduled run, or a manual dispatch since 23:00, already has this night,
+  # cancel this run; otherwise wait for 23:00 and let collect-data start.
+  # Cancel, not skip: a run whose jobs are all
   # skipped concludes `success`, which would chain Price Forecast a second
   # time; `cancelled` does not (price-forecast.yml requires success).
   # Separate job with no concurrency group, so it can never cancel an
@@ -57,21 +58,34 @@ jobs:
   guard:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 330 # the wait is at most 5h (18:00 to 23:00)
     permissions:
       actions: write
     steps:
-      - name: Cancel if tonight's dispatch already ran
+      - name: Cancel if tonight is covered, else wait for 23:00 UTC
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          if [ "$(date -u +%H)" -ge 23 ]; then since="$(date -u +%F)T23:00:00Z"
-          else since="$(date -u -d yesterday +%F)T23:00:00Z"; fi
-          n=$(gh api "repos/${{ github.repository }}/actions/workflows/aggregator-update.yml/runs?event=workflow_dispatch&created=>=$since" --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "failure")] | length') || n=0  # on an API error, run
-          echo "Dispatch runs since $since (not cancelled/failed): $n"
+          now=$(date -u +%s)
+          night=$(( (now - 64800) / 86400 * 86400 + 64800 ))  # latest 18:00 UTC
+          collect=$(( night + 18000 ))                        # 23:00 UTC that night
+          since=$(jq -nr "$night | todate")
+          dispatch_since=$(jq -nr "$collect | todate")
+          # Unfinished or successful runs only, so a failed run gets retried.
+          n=$(gh api "repos/$REPO/actions/workflows/aggregator-update.yml/runs?per_page=100&created=>=$since" \
+            --jq "[.workflow_runs[]
+                   | select(.conclusion == null or .conclusion == \"success\")
+                   | select((.event == \"schedule\" and .id < $RUN_ID)
+                         or (.event == \"workflow_dispatch\" and .created_at >= \"$dispatch_since\"))] | length") || n=0  # on an API error, run
+          echo "Runs already covering the night of $since: $n"
           if [ "$n" -gt 0 ]; then
-            gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+            gh run cancel "$RUN_ID" --repo "$REPO"
             sleep 60  # let the cancel land before collect-data could start
+          elif [ "$now" -lt "$collect" ]; then
+            echo "Waiting $(( collect - now ))s for 23:00 UTC"
+            sleep $(( collect - now ))
           fi
 
   collect-data:
