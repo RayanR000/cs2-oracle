@@ -5,7 +5,7 @@ is dispatched by hand. Nine workflows exist in `.github/workflows/` (2026-10-13)
 
 | Workflow | Trigger | What it does | Writes |
 |----------|---------|--------------|--------|
-| `aggregator-update.yml` | Railway dispatch 23:17 UTC (GitHub cron `17 23 * * *` is the backup) | Fetch 7 CSGOTrader price endpoints + exchange rates | `prices-YYYY-MM.parquet`, `exchange-rates-YYYY.parquet`, `collection_runs`, `ops/items.parquet` |
+| `aggregator-update.yml` | 23:00 UTC: cron `17 18 * * *` waits until then; cron `17 23 * * *` is the backup | Fetch 7 CSGOTrader price endpoints + exchange rates | `prices-YYYY-MM.parquet`, `exchange-rates-YYYY.parquet`, `collection_runs`, `ops/items.parquet` |
 | `price-forecast.yml` | `workflow_run` on *Aggregator Market Update* | Predict, and retrain when the model is ≥14 days old | `ops/item_forecasts.parquet`, `ops/item_forecasts/YYYY-MM.parquet`, `ops/forecast_candidates/YYYY-MM.parquet` |
 | `backtest-accuracy.yml` | `workflow_run` on *Price Forecast*, plus cron `0 8 * * 1-6` | Resolve matured forecasts, score them, publish closed months as releases | `ops/forecast_outcomes{.parquet,/YYYY-MM.parquet}`, `ops/forecast_candidate_outcomes/YYYY-MM.parquet`, `ops/prediction_accuracy.parquet`, `ops/accuracy_alerts.parquet` |
 | `forecast-freshness-check.yml` | cron `0 12 * * *` | Independent of the chain: turns "no forecast landed today" into a red run, even on a night the forecast job never ran | nothing |

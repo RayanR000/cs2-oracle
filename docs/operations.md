@@ -25,16 +25,16 @@ nothing in the daily pipeline reads them. `SUPABASE_DATABASE_URL` is still set i
 repository but nothing reads it since Postgres was retired in Phase 4
 (`changelog/2026-11-22-engine-deleted.md`).
 
-The Aggregator is dispatched nightly at 23:17 UTC by a Railway cron (project
-`cs2-oracle-trigger`, service `aggregator-trigger`, variable `GH_TOKEN` = a fine-grained PAT with
-Actions read/write on this repo). GitHub's own schedule stays as a backup; a `guard` job cancels
-it when a dispatch already ran (PR #151). **If nightly runs stop, check that PAT's expiry first.**
+The Aggregator runs on GitHub's own schedule. GitHub starts scheduled runs 2.5-4.5h late on a
+normal night, so the main cron is set early (18:17 UTC) and its `guard` job waits until 23:00
+before collecting. A 23:17 cron is the backup; `guard` cancels it when the night is already
+covered. The Railway trigger it replaced stopped on 2026-12-21, when the Railway trial expired.
 
 ## Workflows
 
 | Workflow | Schedule | Purpose | Writes to |
 |----------|----------|---------|-----------|
-| `aggregator-update` | 23:17 UTC Railway dispatch (GitHub cron backup) | Full item data collection from CSGOTrader (~11 source labels per day) | Parquet archive (`cs2-oracle-data` repo), `ops/items.parquet` |
+| `aggregator-update` | 23:00 UTC (18:17 cron that waits; 23:17 cron backup) | Full item data collection from CSGOTrader (~11 source labels per day) | Parquet archive (`cs2-oracle-data` repo), `ops/items.parquet` |
 | `price-forecast` | Chained off aggregator | ML price predictions (Monday sets `mode=full`) | `ops/item_forecasts/` partitions |
 | `backtest-accuracy` | Chained off forecast + 08:00 UTC Mon-Sat | Evaluate forecast accuracy, report concept drift | `ops/forecast_outcomes/` partitions, `ops/prediction_accuracy.parquet` |
 | `model-diagnostics` | Manual dispatch only (Sunday cron paused 2026-10-13) | Scores the served signal and replays serving — one matrix job per horizon, `--train-only`, measurement only; `workflow_dispatch` inputs carry the gated A/B arms (`climatology_scale`, `climatology_reactive`, `exceedance_scale`, `feature_native_nan`, …) | nothing (artifacts die with the runner) |
@@ -64,7 +64,7 @@ repairable from hosted runners, and both served features already dropped. See
 ### Data flow
 
 ```
-23:17  Aggregator → prices → CSV → Parquet (cs2-oracle-data repo, force-pushed)
+23:00  Aggregator → prices → CSV → Parquet (cs2-oracle-data repo, force-pushed)
         └─▶ Price Forecast (chained) → ops/item_forecasts/YYYY-MM.parquet
               └─▶ Backtest Accuracy (chained) → ops/forecast_outcomes/YYYY-MM.parquet
                                                   ops/prediction_accuracy.parquet
