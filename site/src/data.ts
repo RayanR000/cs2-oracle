@@ -9,9 +9,22 @@ export type Pick = { id: number | null; name: string; price: number; move: numbe
 export type PickFigures = { beat: number; top: number; market: number; bottom: number }
 export type PickDay = PickFigures & { date: string; strong: Pick[]; weak: Pick[] }
 export type Picks = { days: PickDay[]; summary: (PickFigures & { n_days: number; days_won: number }) | null; groups: Record<string, { n_days: number; beat: number }> }
-export type ItemSummary = { id: number; name: string; tier: number; current_price: number }
+/** The optional fields feed the home table; rating lists carry only the first four. */
+export type ItemSummary = {
+  id: number
+  name: string
+  tier: number
+  current_price: number
+  img?: string | null
+  /** The item's in-game rarity colour. */
+  color?: string | null
+  c7?: number | null
+  c30?: number | null
+  range7?: [number, number] | null
+  spark?: (number | null)[]
+}
 export type Range = { low: number; high: number; low95?: number; high95?: number }
-export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range>; rating?: Rating }
+export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range>; history?: (number | null)[]; rating?: Rating }
 export type WeeklyPoint = { week: string; horizon: number; hit_rate: number }
 export type Accuracy = {
   window_dates: number
@@ -39,7 +52,13 @@ async function getJson<T>(path: string): Promise<T> {
 }
 
 export const loadMeta = () => getJson<Meta>('meta.json')
-export const loadItems = () => getJson<ItemSummary[]>('items.json')
+let itemList: Promise<ItemSummary[]> | null = null
+/** Shared by search, the home table and the item page; a failed load is retried next time. */
+export const loadItems = () =>
+  (itemList ??= getJson<ItemSummary[]>('items.json').catch((e) => {
+    itemList = null
+    throw e
+  }))
 export const loadItem = (id: number) => getJson<ItemDetail>(`item/${id}.json`)
 export const loadAccuracy = () => getJson<Accuracy>('accuracy.json')
 export const loadMovers = () => getJson<Movers>('movers.json')

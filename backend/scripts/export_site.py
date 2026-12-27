@@ -4,8 +4,10 @@
 docs/specs/2026-12-16-public-site-design.md. Reads the ops partitions; writes, into --out:
 
   meta.json       {"forecast_date", "generated_at", "n_items"}
-  items.json      [{"id", "name", "tier", "current_price"}]   (search index)
-  item/<id>.json  the item, its "ranges" {"<h>": {"low", "high", ["low95", "high95"]}} and "forecast_date"
+  items.json      [{"id", "name", "tier", "current_price", "img", "color", "c7", "c30", "range7", "spark"}]
+                  (search index and home table)
+  item/<id>.json  the item, its "ranges" {"<h>": {"low", "high", ["low95", "high95"]}}, "forecast_date"
+                  and "history" (HISTORY_DAYS daily prices ending at forecast_date, null where unpriced)
   accuracy.json   dollar-basis hit rate by horizon and tier over the last 30 scored dates, plus a weekly series,
                   and the walk-forward hit rate of the 95% range ("by_tier_95")
 
@@ -21,7 +23,10 @@ Only served items at or above $1. Ranges carry low and high only: no mid, no dir
 docs/changelog/2026-08-15-cs2-oracle-is-a-range-forecaster.md). The output is swapped in whole, so a failed
 export leaves the previous files in place.
 
-    venv/bin/python -m scripts.export_site --out ../site/public/data
+History is the price the forecasts are anchored on: the voted daily price, then the 3-day median that
+"current_price" is. --images takes CSGO-API's all.json; without it items carry no picture.
+
+    venv/bin/python -m scripts.export_site --out ../site/public/data [--images all.json]
 """
 
 from __future__ import annotations
@@ -33,7 +38,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -66,6 +71,12 @@ MOVERS = 10
 # group above $5. The read's price-group rule decides the final set.
 GROUP_LISTS = {1: ("strongest", "weakest"), 2: ("strongest",), 3: ("strongest",)}
 PICK_DAYS = 30
+
+HISTORY_DAYS = 90
+SPARK_DAYS = 30
+# A 7- or 30-day change is shown only when both ends were priced by this many marketplaces; a thinner
+# quote moves when one listing does.
+CHANGE_MIN_SOURCES = 3
 
 
 def _day(v) -> date:
@@ -294,10 +305,88 @@ def build_picks(log: pd.DataFrame, official: pd.DataFrame, ids: dict[str, int]) 
     }
 
 
+def voted_history(rows_sql: str, fd: date) -> dict[str, tuple[list, list]]:
+    """{name: (prices, sources)}, each HISTORY_DAYS long and ending at *fd*, from rows of
+    (item_id, date, price, volume, source): the forecaster's vote, then its 3-day anchor median."""
+    import duckdb
+    from models.forecaster import ItemForecaster
+
+    v = duckdb.sql(ItemForecaster._multi_source_voting_sql(rows_sql) + " ORDER BY item_id, date").df()
+    if v.empty:
+        return {}
+    v["date"] = pd.to_datetime(v["date"])
+    v["anchor"] = ItemForecaster._rolling_anchor_prices(v)
+    v["ago"] = (pd.Timestamp(fd) - v["date"]).dt.days
+    out: dict[str, tuple[list, list]] = {}
+    for name, ago, price, k in zip(v["item_id"], v["ago"], v["anchor"], v["n_ask_sources"], strict=True):
+        if 0 <= ago < HISTORY_DAYS:
+            prices, sources = out.setdefault(name, ([None] * HISTORY_DAYS, [0] * HISTORY_DAYS))
+            prices[HISTORY_DAYS - 1 - ago] = round(float(price), 2)
+            sources[HISTORY_DAYS - 1 - ago] = int(k)
+    return out
+
+
+def load_history(fd: date, names: list[str], archive_dir: Path | None = None) -> dict[str, tuple[list, list]]:
+    """voted_history over the price archive for *names*. A missing archive raises: publishing a site of
+    empty charts would look like a green run."""
+    import duckdb
+    from db.archive import price_files, prices_relation
+    from models.item_parser import historical_fallback_sql_filter, stale_lookback_days
+
+    price_files(archive_dir)
+    if not names:
+        return {}
+    relation = prices_relation(
+        duckdb.connect(), archive_dir, columns=["item_slug", "day", "mean_price", "volume", "source"]
+    )
+    # Extra days ahead of the window: the frozen-feed rule needs a run-up.
+    start = fd - timedelta(days=HISTORY_DAYS + stale_lookback_days())
+    wanted = ", ".join("'" + n.replace("'", "''") + "'" for n in names)
+    return voted_history(
+        f"SELECT item_slug AS item_id, CAST(day AS DATE) AS date, TRY_CAST(mean_price AS DOUBLE) AS price, "
+        f"TRY_CAST(volume AS DOUBLE) AS volume, source FROM {relation} "
+        f"WHERE CAST(day AS DATE) BETWEEN DATE '{start}' AND DATE '{fd}' AND item_slug IN ({wanted}) "
+        f"AND {historical_fallback_sql_filter()} AND TRY_CAST(mean_price AS DOUBLE) > 0",
+        fd,
+    )
+
+
+def change_pct(history: tuple[list, list], days: int) -> float | None:
+    prices, sources = history
+    a, b = -1 - days, -1
+    if not (prices[a] and prices[b] and min(sources[a], sources[b]) >= CHANGE_MIN_SOURCES):
+        return None
+    return round((prices[b] / prices[a] - 1) * 100, 1)
+
+
+def _base_name(name: str) -> str:
+    return name.replace("StatTrak™ ", "").replace("Souvenir ", "").rsplit(" (", 1)[0]
+
+
+def load_images(path: Path | None) -> dict[str, dict]:
+    """{name: {"img", "color" (rarity)}} from CSGO-API's all.json. A missing or unreadable file means no pictures."""
+    if path is None:
+        return {}
+    try:
+        entries = json.loads(Path(path).read_text()).values()
+        out: dict[str, dict] = {}
+        for e in entries:
+            if e.get("image"):
+                for key in (e.get("market_hash_name"), e.get("name")):
+                    if key:
+                        out.setdefault(key, {"img": e["image"], "color": (e.get("rarity") or {}).get("color")})
+        return out
+    except (OSError, ValueError, AttributeError) as err:
+        print(f"export_site: no item images: {err}", file=sys.stderr)
+        return {}
+
+
 def write_site_data(
     out_dir: Path,
     read: Callable[[str], list],
     ratings: tuple[pd.DataFrame, pd.DataFrame] | None = None,
+    history: Callable[[date, list[str]], dict] | None = None,
+    images: dict[str, dict] | None = None,
 ) -> dict[str, int]:
     """Write every file into a temp dir, then swap it over *out_dir*. Raises when there is nothing to show.
     *ratings* is (log, official moves); without it no file mentions a rating."""
@@ -312,6 +401,9 @@ def write_site_data(
             extra["movers.json"] = movers
         extra["picks.json"] = build_picks(log, official, {it["name"]: it["id"] for it in items})
     acc = build_accuracy(read)
+    hist = history(fd, [it["name"] for it in items]) if history else {}
+    images = images or {}
+    blank = ([None] * HISTORY_DAYS, [0] * HISTORY_DAYS)
     out_dir = Path(out_dir)
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".site-data-", dir=out_dir.parent))
@@ -324,11 +416,24 @@ def write_site_data(
             **({"ratings": True} if ratings is not None else {}),
         }
         (tmp / "meta.json").write_text(json.dumps(meta))
-        index = [{k: it[k] for k in ("id", "name", "tier", "current_price")} for it in items]
+        index = []
+        for it in items:
+            h = hist.get(it["name"], blank)
+            week = it["ranges"].get("7")
+            art = images.get(it["name"]) or images.get(_base_name(it["name"])) or {}
+            it["img"], it["color"] = art.get("img"), art.get("color")
+            it["c7"], it["c30"] = change_pct(h, 7), change_pct(h, 30)
+            row = {k: it[k] for k in ("id", "name", "tier", "current_price", "img", "color", "c7", "c30")}
+            row["range7"] = [week["low"], week["high"]] if week else None
+            row["spark"] = h[0][-SPARK_DAYS:]
+            index.append(row)
         (tmp / "items.json").write_text(json.dumps(index, ensure_ascii=False))
         for it in items:
             (tmp / "item" / f"{it['id']}.json").write_text(
-                json.dumps({**it, "forecast_date": fd.isoformat()}, ensure_ascii=False)
+                json.dumps(
+                    {**it, "forecast_date": fd.isoformat(), "history": hist.get(it["name"], blank)[0]},
+                    ensure_ascii=False,
+                )
             )
         (tmp / "accuracy.json").write_text(json.dumps(acc))
         for name, body in extra.items():
@@ -356,14 +461,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--preview-ratings", action="store_true", help="local preview only: write the private ratings")
+    ap.add_argument("--images", type=Path, help="CSGO-API all.json, for item pictures")
     args = ap.parse_args(argv)
     from db import ops_store
 
     read = ops_store.reader(("item_forecasts", "forecast_outcomes", "items"))
     try:
         ratings = load_ratings() if RATINGS_PUBLIC or args.preview_ratings else None
-        counts = write_site_data(args.out, read, ratings)
-    except RuntimeError as e:
+        counts = write_site_data(args.out, read, ratings, load_history, load_images(args.images))
+    except (RuntimeError, FileNotFoundError) as e:
         print(f"export_site: {e}; previous output left in place", file=sys.stderr)
         return 1
     print(f"export_site: {counts}")

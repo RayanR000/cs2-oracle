@@ -52,14 +52,23 @@ jobs:
           token: ${{ secrets.CS2_DATA_REPO_TOKEN }}
           path: archive
           fetch-depth: 1
-          sparse-checkout: price-archive/ops
+          sparse-checkout: |
+            /price-archive/ops/
+            /price-archive/prices-*.parquet
+          sparse-checkout-cone-mode: false
 
       - name: Link price-archive
         run: ln -s $PWD/archive/price-archive price-archive
 
+      # Item pictures are decoration: a failed download publishes the site without them.
+      - name: Fetch item images
+        run: >
+          curl -sfL --retry 3 --max-time 300 -o "$RUNNER_TEMP/skins.json"
+          https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/all.json || echo "no images"
+
       - name: Export site data
         working-directory: ./backend
-        run: python -m scripts.export_site --out ../site/public/data
+        run: python -m scripts.export_site --out ../site/public/data --images "$RUNNER_TEMP/skins.json"
 
       - name: Setup Node
         uses: actions/setup-node@v5

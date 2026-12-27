@@ -108,15 +108,15 @@ export function AccuracyPage() {
       {series.length === 0 ? (
         <p className="muted">Not enough scored weeks yet.</p>
       ) : (
-        <div className="chart">
+        <div className="chart panel">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={series} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
-              <CartesianGrid stroke="#2b2f38" vertical={false} />
-              <XAxis dataKey="week" stroke="#9097a3" fontSize={12} />
-              <YAxis domain={[(min: number) => Math.max(0, Math.floor((min - 5) / 10) * 10), 100]} allowDecimals={false} tickFormatter={(v: number) => `${v}%`} stroke="#9097a3" fontSize={12} />
-              <Tooltip formatter={(v) => `${v}%`} contentStyle={{ background: '#1d2027', border: '1px solid #2b2f38' }} />
+              <CartesianGrid stroke="#272d3b" vertical={false} />
+              <XAxis dataKey="week" stroke="#98a1b5" fontSize={12} />
+              <YAxis domain={[(min: number) => Math.max(0, Math.floor((min - 5) / 10) * 10), 100]} allowDecimals={false} tickFormatter={(v: number) => `${v}%`} stroke="#98a1b5" fontSize={12} />
+              <Tooltip formatter={(v) => `${v}%`} contentStyle={{ background: '#202532', border: '1px solid #272d3b' }} />
               <Legend itemSorter="dataKey" />
-              <ReferenceLine y={80} stroke="#9097a3" strokeDasharray="4 4" label={{ value: 'target 80%', fill: '#9097a3', fontSize: 12, position: 'insideTopRight' }} />
+              <ReferenceLine y={80} stroke="#98a1b5" strokeDasharray="4 4" label={{ value: 'target 80%', fill: '#98a1b5', fontSize: 12, position: 'insideTopRight' }} />
               {HORIZONS.map((h) => (
                 <Line key={h} type="monotone" dataKey={`h${String(h).padStart(2, '0')}`} name={`${h} days`} stroke={COLORS[h]} dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />
               ))}
