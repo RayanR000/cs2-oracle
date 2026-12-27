@@ -1,55 +1,50 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { formatUsd, loadItems, TIER_LABEL, type ItemSummary } from '../data'
+import { loadItems, type ItemSummary } from '../data'
+import { ItemTable } from '../components/ItemTable'
 import { MoversList } from '../components/MoversList'
-import { searchItems } from '../search'
+import { Showcase } from '../components/Showcase'
+import { featured } from '../table'
 import { useRatings } from '../useRatings'
+
+// The router owns the hash, so scroll by hand instead of following the anchor.
+const browse = (e: MouseEvent) => {
+  e.preventDefault()
+  document.getElementById('browse')?.scrollIntoView({ behavior: 'smooth' })
+}
 
 export function Home() {
   const ratings = useRatings()
   const [items, setItems] = useState<ItemSummary[] | null>(null)
   const [error, setError] = useState(false)
-  const [q, setQ] = useState('')
   useEffect(() => {
     loadItems().then(setItems).catch(() => setError(true))
   }, [])
-  const results = useMemo(() => (items ? searchItems(items, q) : []), [items, q])
 
   return (
-    <section className="home">
-      <h1>{ratings ? 'Which skins look strongest this week?' : "Where will this skin's price land?"}</h1>
-      <p className="lede">
-        {ratings
-          ? 'Skins are rated against the market for the next 7 days. Search one to see its rating and the range its price should fall in.'
-          : 'Search an item to see the range its price should fall in over the next 3, 7, 14 and 30 days, and how often our past ranges were right.'}
-      </p>
-      <input
-        className="search"
-        autoFocus
-        placeholder={items ? `Search ${items.length.toLocaleString()} items, e.g. "redline field-tested"` : 'Loading items…'}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        disabled={!items}
-        aria-label="Search items"
-      />
+    <section>
+      <div className="hero">
+        <div>
+          <h1>{ratings ? 'Which skins look strongest this week?' : "Where will this skin's price land?"}</h1>
+          <p className="lede">
+            {ratings
+              ? 'Skins are rated against the market for the next 7 days. Each also has the range its price should fall in.'
+              : `Forecast ranges 3 to 30 days out for ${items ? items.length.toLocaleString('en-US') : 'the'} CS2 items worth $1 or more, updated every night.`}
+          </p>
+          <p className="actions">
+            <a className="cta" href="#browse" onClick={browse}>Browse skins</a>
+            <Link className="ghost" to="/accuracy">How accurate is it?</Link>
+          </p>
+        </div>
+        <Showcase items={featured(items ?? [])} />
+      </div>
+      {ratings && <MoversList />}
       {error && <p className="muted">Could not load the item list. Try again later.</p>}
-      {q.trim() && items && results.length === 0 && <p className="muted">No items match “{q}”.</p>}
-      <ul className="results">
-        {results.map((it) => (
-          <li key={it.id}>
-            <Link to={`/item/${it.id}`}>
-              <span className="name">{it.name}</span>
-              <span className="muted">{TIER_LABEL[it.tier]}</span>
-              <span className="price">{formatUsd(it.current_price)}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {ratings && !q.trim() && <MoversList />}
-      {!q.trim() && (
-        <p className="muted small">
-          Only items worth $1 or more are covered. <Link to="/accuracy">See how accurate the ranges have been →</Link>
-        </p>
+      {!items && !error && <p className="muted">Loading items…</p>}
+      {items && (
+        <div id="browse">
+          <ItemTable items={items} />
+        </div>
       )}
     </section>
   )
