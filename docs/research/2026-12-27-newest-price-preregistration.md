@@ -81,7 +81,10 @@ A reviewed PR, with these settled first:
 
 - **The scorer.** `_derive_verdict` rebases the band by `base / quote` for `in_interval`, so with the switch
   on, published coverage would be graded as if the band still started from the median and would not show the
-  gain. That PR must say which basis the public coverage uses.
+  gain. **Decided by the user on 2026-12-27, before any window date:** if the switch goes on, the public
+  coverage number is graded in plain dollars (did the realised price land inside the published range). The
+  calibrated figure stays reported beside it internally. The two are identical while the switch is off, so
+  the scorer does not change until then.
 - **All horizons at once.** The environment switch moves every horizon. It may be turned on only if h=3, h=7
   and h=14 all PASS and h=30 is not worse than 1.01 on centre error; otherwise it needs a per-horizon version.
 - **Timing.** Not before the reads on the current served baseline are done (#163, #175, #206, #213), because it
