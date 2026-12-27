@@ -97,3 +97,11 @@ origin/main (as CI does):
     ln -s DATA/price-archive price-archive && cd backend
     venv/bin/python -m scripts.cross_market_gap_read --read --horizon 7 --artifact ../docs/research/artifacts/cross-market-gap-2026-12-11 > FILE
     venv/bin/python -m scripts.gap_serving_read --read --horizon 7 --first-read FILE --archive-dir ../price-archive
+
+## Amendment 2026-12-27 (disclosed, before any window date; no bar, window or number changes)
+
+"Centre error on live-venue prices" (bar 5 and the 0.995 / 0.996 above) compares the forecast's return
+with the live venues' **return from the forecast day**, not with their price. It asks whether the shift
+predicts the market's move. Against the live **price level** at the target, the same replay gives 0.972
+(h=7) and 0.979 (h=14). So the reading above that most of the gain is "in the voted price, not the market"
+holds for moves only: the published price also lands closer to the live price. Bar 5 stays on the move.

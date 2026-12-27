@@ -1089,8 +1089,9 @@ class ItemForecaster:
         `pinnedIC` for exactly this. The gate is the deviating cohort, because on
         the tied cohort both arms serve an identical price.
 
-        Set SERVE_OUTLIER_GATED_ANCHOR=1. Off by default and **unmeasured**. See
-        `docs/plans/2026-08-11-serving-anchor-freshness.md`.
+        Set SERVE_OUTLIER_GATED_ANCHOR=1. Off by default. Measured on four replay
+        anchors (`docs/changelog/2026-08-11-serving-anchor-freshness-measured.md`);
+        forward read: `docs/research/2026-12-27-newest-price-preregistration.md`.
         """
         return os.environ.get("SERVE_OUTLIER_GATED_ANCHOR") == "1"
 
