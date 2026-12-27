@@ -16,6 +16,12 @@ from tests._rows import ForecastOutcome, Item, ItemForecast
 FD = dt.date(2026, 12, 16)
 
 
+@pytest.fixture(autouse=True)
+def _no_price_archive(monkeypatch):
+    """main() reads the price archive for item history; the tests have none."""
+    monkeypatch.setattr(export_site, "load_history", lambda fd, names: {})
+
+
 def _read():
     return ops_store.reader(("item_forecasts", "forecast_outcomes", "items"))
 
@@ -156,7 +162,18 @@ def test_write_site_data_files(tmp_path, session):
     assert json.loads(item)["forecast_date"] == "2026-12-16"
     assert "direction" not in item and "confidence" not in item
     assert json.loads((tmp_path / "data/items.json").read_text()) == [
-        {"id": 1, "name": "AK-47 | Redline (Field-Tested)", "tier": 2, "current_price": 10.0}
+        {
+            "id": 1,
+            "name": "AK-47 | Redline (Field-Tested)",
+            "tier": 2,
+            "current_price": 10.0,
+            "img": None,
+            "color": None,
+            "c7": None,
+            "c30": None,
+            "range7": [8.5, 11.5],
+            "spark": [None] * 30,
+        }
     ]
     assert "by_tier" in json.loads((tmp_path / "data/accuracy.json").read_text())
 
@@ -338,3 +355,50 @@ def test_picks_skip_unfinished_and_late_days():
     log = pd.concat([done, late, open_], ignore_index=True)
     moves = _moves(log, 0.01)[log["forecast_date"] < pd.Timestamp("2026-12-03")]
     assert [d["date"] for d in export_site.build_picks(log, moves, {})["days"]] == ["2026-12-01"]
+
+
+# --- price history and pictures (docs/changelog/2026-12-27-site-redesign.md) ----------------------
+
+
+def _price_rows(days: dict[int, dict[str, float]]) -> str:
+    """days: {days before FD: {source: price}} as voting input rows for item "A"."""
+    values = ", ".join(
+        f"('A', DATE '{FD - dt.timedelta(days=ago)}', {price}, 0.0, '{source}')"
+        for ago, quotes in days.items()
+        for source, price in quotes.items()
+    )
+    return f"SELECT * FROM (VALUES {values}) t(item_id, date, price, volume, source)"
+
+
+def test_history_is_the_voted_three_day_median_ending_at_the_forecast_date():
+    venues = ("aggregator_buff163", "aggregator_csfloat", "aggregator_skinport")
+    days = {ago: dict.fromkeys(venues, p) for ago, p in ((2, 10.0), (1, 30.0), (0, 12.0))}
+    days[0]["aggregator_buff163_buy"] = 1.0  # a bid never votes
+    days[0]["aggregator_steam_90d"] = 99.0  # nor a trailing average
+    prices, sources = export_site.voted_history(_price_rows(days), FD)["A"]
+    assert len(prices) == export_site.HISTORY_DAYS
+    assert prices[-3:] == [10.0, 20.0, 12.0] and prices[-4] is None
+    assert sources[-1] == 3
+
+
+def test_change_needs_enough_marketplaces_at_both_ends():
+    prices = [None] * 82 + [10.0] + [None] * 6 + [12.0]
+    assert export_site.change_pct((prices, [3] * 90), 7) == 20.0
+    assert export_site.change_pct((prices, [3] * 82 + [2] + [3] * 7), 7) is None
+    assert export_site.change_pct((prices, [3] * 90), 30) is None
+
+
+def test_images_match_exactly_or_by_base_name_and_never_fail_the_export(session, tmp_path):
+    _seed_forecasts(session)
+    path = tmp_path / "all.json"
+    path.write_text(
+        json.dumps(
+            {"x": {"name": "AK-47 | Redline", "image": "https://example.test/ak.png", "rarity": {"color": "#d32ce6"}}}
+        )
+    )
+    export_site.write_site_data(tmp_path / "data", _read(), images=export_site.load_images(path))
+    assert json.loads((tmp_path / "data/item/1.json").read_text())["img"] == "https://example.test/ak.png"
+    assert json.loads((tmp_path / "data/item/1.json").read_text())["color"] == "#d32ce6"
+    path.write_text("<html>")
+    assert export_site.load_images(path) == {}
+    assert export_site.load_images(tmp_path / "missing.json") == {}
