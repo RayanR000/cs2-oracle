@@ -7,9 +7,11 @@ docs/specs/2026-12-16-public-site-design.md. Reads the ops partitions; writes, i
   items.json      [{"id", "name", "tier", "current_price", "img", "color", "c7", "c30", "range7", "spark"}]
                   (search index and home table)
   item/<id>.json  the item, its "ranges" {"<h>": {"low", "high", ["low95", "high95"]}}, "forecast_date"
-                  and "history" (HISTORY_DAYS daily prices ending at forecast_date, null where unpriced)
+                  and "history" (HISTORY_DAYS daily prices ending at forecast_date, null where unpriced);
+                  "new_release": true on items outside the established universe
   accuracy.json   dollar-basis hit rate by horizon and tier over the last 30 scored dates, plus a weekly series,
-                  and the walk-forward hit rate of the 95% range ("by_tier_95")
+                  and the walk-forward hit rate of the 95% range ("by_tier_95"). These cover established
+                  items; "new_releases" is the same record for new releases, which are served at h=3 only
 
 With RATINGS_PUBLIC (off), also: each rated item's "rating", movers.json (strongest and weakest) and picks.json
 (every finished strong and weak pick against the market). While it is off none of that is written, because the
@@ -72,6 +74,9 @@ MOVERS = 10
 GROUP_LISTS = {1: ("strongest", "weakest"), 2: ("strongest",), 3: ("strongest",)}
 PICK_DAYS = 30
 
+# New releases are scored apart: their recent rate can differ a lot from their 30-date one.
+RECENT_DATES = 7
+
 HISTORY_DAYS = 90
 SPARK_DAYS = 30
 # A 7- or 30-day change is shown only when both ends were priced by this many marketplaces; a thinner
@@ -91,11 +96,15 @@ def widen(lo, hi, k):
     return (float(out[0]), float(out[1])) if out[0].ndim == 0 else out
 
 
-def _outcome_rows(read: Callable[[str], list]) -> list:
+def _outcome_rows(read: Callable[[str], list], *, new_releases: bool = False) -> list:
+    """Scored rows of established items, or of every other item with *new_releases*."""
+    cohort = serve_universe.established_sql("i")
+    if new_releases:
+        cohort = f"NOT coalesce({cohort}, false)"
     return read(
         "SELECT o.forecast_date, o.horizon_days, o.current_price, o.predicted_price_low, "
         "o.predicted_price_high, o.actual_price "
-        f"FROM forecast_outcomes o JOIN items i ON i.id = o.item_id AND {serve_universe.established_sql('i')} "
+        f"FROM forecast_outcomes o JOIN items i ON i.id = o.item_id AND {cohort} "
         "WHERE o.actual_price IS NOT NULL AND o.current_price >= 1 "
         "AND o.predicted_price_low IS NOT NULL AND o.predicted_price_high IS NOT NULL"
     )
@@ -155,7 +164,7 @@ def build_items(read: Callable[[str], list]) -> tuple[date | None, list[dict]]:
     if not latest or latest[0].d is None:
         return None, []
     fd = _day(latest[0].d)
-    served = {iid for iid, _ in serve_universe.served_items(fd, read).values()}
+    served = dict(serve_universe.served_items(fd, read).values())  # {id: is a new release}
     factors = wide_factors(outcome_frame(_outcome_rows(read)), fd)
     rows = read(
         "SELECT f.item_id, i.name, f.horizon_days, f.price_low, f.price_high, f.current_price "
@@ -175,6 +184,7 @@ def build_items(read: Callable[[str], list]) -> tuple[date | None, list[dict]]:
                 "tier": price_tier(float(r.current_price)),
                 "current_price": float(r.current_price),
                 "ranges": {},
+                **({"new_release": True} if served[iid] else {}),
             },
         )
         rng = {"low": float(r.price_low), "high": float(r.price_high)}
@@ -186,18 +196,46 @@ def build_items(read: Callable[[str], list]) -> tuple[date | None, list[dict]]:
     return fd, sorted(items.values(), key=lambda x: x["name"])
 
 
-def _wide_hits(df: pd.DataFrame, h: int, dates: list) -> pd.DataFrame:
+def _wide_hits(df: pd.DataFrame, h: int, dates: list, on: pd.DataFrame | None = None) -> pd.DataFrame:
     """Rows of horizon *h* on *dates* with hit95: each date's 95% range uses only the factors that
-    were known on that date (walk-forward). Rows whose date had no factor are dropped."""
+    were known on that date (walk-forward). Rows whose date had no factor are dropped. *on* scores other
+    rows with the factors of *df*, which is how new releases are served."""
+    on = df if on is None else on
     parts = []
     for d in dates:
         k = wide_factors(df[df["h"] == h], d).get(h)
         if not k:
             continue
-        today = df[(df["h"] == h) & (df["fd"] == d) & df["s"].notna()]
+        today = on[(on["h"] == h) & (on["fd"] == d) & on["s"].notna()]
         kk = today["tier"].map(lambda t, k=k: k.get(t, k["pooled"]))
         parts.append(today.assign(hit95=today["s"] <= kk))
-    return pd.concat(parts) if parts else df.iloc[0:0].assign(hit95=[])
+    return pd.concat(parts) if parts else on.iloc[0:0].assign(hit95=[])
+
+
+def new_release_record(established: pd.DataFrame, new: pd.DataFrame, window_dates: int, min_rows: int) -> dict | None:
+    """The h=3 hit rates of new releases, all price groups together: over the last *window_dates* scored
+    dates, over the last RECENT_DATES, and for the 95% range. None while there are too few rows."""
+    h = min(serve_universe.YOUNG_SERVED_HORIZONS)
+    g = new[new["h"] == h]
+    dates = sorted(g["fd"].unique())[-window_dates:]
+    w = g[g["fd"].isin(dates)]
+    recent = w[w["fd"].isin(dates[-RECENT_DATES:])]
+    if len(w) < min_rows:
+        return None
+    wide = _wide_hits(established, h, dates, on=new)
+
+    def rate(hits: pd.Series) -> float | None:
+        return round(float(hits.mean()), 4) if len(hits) >= min_rows else None
+
+    return {
+        "horizon": h,
+        "start": dates[0].isoformat(),
+        "end": dates[-1].isoformat(),
+        "hit_rate": rate(w["hit"]),
+        "hit_rate_95": rate(wide["hit95"]),
+        "recent_dates": RECENT_DATES,
+        "recent_hit_rate": rate(recent["hit"]),
+    }
 
 
 def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows: int = 200) -> dict:
@@ -233,6 +271,9 @@ def build_accuracy(read: Callable[[str], list], window_dates: int = 30, min_rows
         "by_tier_95": by_tier_95,
         "wide": {"nominal": WIDE_NOMINAL, "live_from": WIDE_LIVE_FROM},
         "weekly": weekly,
+        "new_releases": new_release_record(
+            df, outcome_frame(_outcome_rows(read, new_releases=True)), window_dates, min_rows
+        ),
     }
 
 

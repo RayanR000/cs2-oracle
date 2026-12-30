@@ -24,8 +24,18 @@ export type ItemSummary = {
   spark?: (number | null)[]
 }
 export type Range = { low: number; high: number; low95?: number; high95?: number }
-export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range>; history?: (number | null)[]; rating?: Rating }
+export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range>; history?: (number | null)[]; rating?: Rating; new_release?: boolean }
 export type WeeklyPoint = { week: string; horizon: number; hit_rate: number }
+/** New releases are not in the price-group tables; this is their own 3-day record. */
+export type NewReleaseRecord = {
+  horizon: number
+  start: string
+  end: string
+  hit_rate: number | null
+  hit_rate_95: number | null
+  recent_dates: number
+  recent_hit_rate: number | null
+}
 export type Accuracy = {
   window_dates: number
   windows?: Record<string, { start: string; end: string } | null>
@@ -33,6 +43,7 @@ export type Accuracy = {
   by_tier_95?: Record<string, Record<string, number | null>>
   wide?: { nominal: number; live_from: string }
   weekly: WeeklyPoint[]
+  new_releases?: NewReleaseRecord | null
 }
 
 export const HORIZONS = [3, 7, 14, 30] as const

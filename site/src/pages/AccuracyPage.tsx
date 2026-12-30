@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { formatDate, HORIZONS, loadAccuracy, TIER_LABEL, type Accuracy } from '../data'
 import { PickRecord } from '../components/PickRecord'
-import { windowLabel } from '../rows'
+import { newReleaseLine, windowLabel } from '../rows'
 import { useRatings } from '../useRatings'
 
 const COLORS: Record<number, string> = { 3: '#8fb3ff', 7: '#b8a3f5', 14: '#7fd1c1', 30: '#e8c27a' }
@@ -63,6 +63,11 @@ export function AccuracyPage() {
           </tr>
         </tbody>
       </table>
+      {acc.new_releases && (
+        <p className="note">
+          New releases are scored apart and are not in this table. {newReleaseLine(acc)}.
+        </p>
+      )}
       {acc.by_tier_95 && (
         <>
           <h2>The wider 95% range</h2>

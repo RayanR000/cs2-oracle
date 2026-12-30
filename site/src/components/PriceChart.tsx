@@ -141,7 +141,7 @@ export function PriceChart({ item }: { item: ItemDetail }) {
       </div>
       <figcaption className="key">
         <span><i className="k-past" />Past price (3-day median)</span>
-        {fan.length > 1 && <span><i className="k-80" />Where it should land 8 times in 10</span>}
+        {fan.length > 1 && <span><i className="k-80" />{item.new_release ? 'Aims to hold the price 8 times in 10' : 'Where it should land 8 times in 10'}</span>}
         {week && <span className="key-week">In 7 days: {formatUsd(week.low)} – {formatUsd(week.high)}</span>}
       </figcaption>
     </figure>

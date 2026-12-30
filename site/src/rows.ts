@@ -22,6 +22,17 @@ export function accuracyLine(acc: Accuracy, tier: number, horizon: number): stri
   return wide == null ? line : `${line}; the 95% range, ${Math.round(wide * 100)}%`
 }
 
+/** The measured record of new releases, in words. They are scored apart from the price groups. */
+export function newReleaseLine(acc: Accuracy): string {
+  const r = acc.new_releases
+  if (!r || r.hit_rate == null) return 'Not enough scored forecasts yet for new releases'
+  const pct = (v: number) => `${Math.round(v * 100)}%`
+  const line = `Past ${r.horizon}-day ranges for new releases were right ${pct(r.hit_rate)} of the time over the last ${acc.window_dates} scored days`
+  const recent = r.recent_hit_rate == null ? '' : `, and ${pct(r.recent_hit_rate)} over the last ${r.recent_dates}`
+  const wide = r.hit_rate_95 == null ? '' : `; the 95% range, ${pct(r.hit_rate_95)}`
+  return `${line}${recent} (target 80%)${wide}`
+}
+
 const short = (iso: string) => {
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
