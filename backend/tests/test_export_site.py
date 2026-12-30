@@ -402,3 +402,42 @@ def test_images_match_exactly_or_by_base_name_and_never_fail_the_export(session,
     path.write_text("<html>")
     assert export_site.load_images(path) == {}
     assert export_site.load_images(tmp_path / "missing.json") == {}
+
+
+# --- new releases (docs/changelog/2026-12-30-site-new-release-record.md) -------------------------
+
+
+def _young(session):
+    released = dt.datetime(2026, 7, 8)
+    session.add(Item(id=9, item_id="new", name="New Skin", type="skin", is_backfilled=0, release_date=released))
+
+
+def test_a_new_release_is_flagged_and_an_established_item_is_not(session):
+    _seed_forecasts(session)
+    _young(session)
+    _forecast(session, 9, 9, FD, 3, 9.0, 11.0, 10.0)
+    session.commit()
+    _, items = export_site.build_items(_read())
+    assert {i["id"]: i.get("new_release") for i in items} == {1: None, 9: True}
+
+
+def test_new_releases_have_their_own_record_and_leave_the_tables_alone(session):
+    _items(session)
+    _young(session)
+    start = dt.date(2026, 11, 20)
+    for k in range(10):  # established always inside; new releases miss on the last 7 dates
+        _outcome(session, k, start + dt.timedelta(days=k), 3, 10.0, 10.0)
+        _outcome(session, 100 + k, start + dt.timedelta(days=k), 3, 10.0, 10.0 if k < 3 else 13.0, item_id=9)
+    session.commit()
+    acc = export_site.build_accuracy(_read(), min_rows=1)
+    assert acc["by_tier"]["3"]["2"] == 1.0
+    new = acc["new_releases"]
+    assert (new["hit_rate"], new["recent_hit_rate"], new["hit_rate_95"]) == (0.3, 0.0, None)
+    assert (new["horizon"], new["start"], new["end"]) == (3, "2026-11-20", "2026-11-29")
+
+
+def test_new_release_record_is_none_when_thin(session):
+    _items(session)
+    _outcome(session, 1, dt.date(2026, 12, 1), 3, 10.0, 10.0)
+    session.commit()
+    assert export_site.build_accuracy(_read())["new_releases"] is None
