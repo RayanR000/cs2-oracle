@@ -5,7 +5,7 @@ import { Change, ItemName, rarity, Thumb } from '../components/ItemBits'
 import { PriceChart } from '../components/PriceChart'
 import { RatingBadge } from '../components/RatingBadge'
 import { ratingLine } from '../ratings'
-import { accuracyLine, rangeRows } from '../rows'
+import { accuracyLine, newReleaseLine, rangeRows } from '../rows'
 import { splitName, variantsOf } from '../table'
 import { useRatings } from '../useRatings'
 import { Star } from '../watch'
@@ -123,13 +123,19 @@ export function Item() {
         </table>
         <div className="panel">
           <h2>How far to trust this</h2>
+          {item.new_release && (
+            <p className="caution">
+              New release. This range was tuned on older items, so it can miss more often here. New releases only get a
+              3-day forecast.
+            </p>
+          )}
           <p className="muted">
-            Low to high is where the price should land 8 times in 10; the wider 95% range, 19 times in 20. Neither is a
-            buy or sell call.
+            Low to high {item.new_release ? 'aims to hold the price' : 'is where the price should land'} 8 times in 10;
+            the wider 95% range, 19 times in 20. Neither is a buy or sell call.
           </p>
           {acc && (
             <p className="muted">
-              {accuracyLine(acc, item.tier, 7)}. <Link to="/accuracy">Full record →</Link>
+              {item.new_release ? newReleaseLine(acc) : accuracyLine(acc, item.tier, 7)}. <Link to="/accuracy">Full record →</Link>
             </p>
           )}
         </div>

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { accuracyLine, rangeRows, windowLabel } from './rows'
+import { accuracyLine, newReleaseLine, rangeRows, windowLabel } from './rows'
 
 test('rangeRows always returns four rows; a missing horizon is null', () => {
   const rows = rangeRows({
@@ -45,4 +45,15 @@ test('accuracyLine adds the 95% rate when there is one', () => {
   expect(accuracyLine(acc, 2, 3)).toBe(
     'Past 3-day ranges for $5–20 items were right 76% of the time (last 30 days; target 80%); the 95% range, 95%',
   )
+})
+
+test('newReleaseLine shows both windows, and says so when there is no record', () => {
+  const acc = {
+    window_dates: 30, by_tier: {}, weekly: [],
+    new_releases: { horizon: 3, start: '2026-11-27', end: '2026-12-26', hit_rate: 0.631, hit_rate_95: 0.88, recent_dates: 7, recent_hit_rate: 0.522 },
+  }
+  expect(newReleaseLine(acc)).toBe(
+    'Past 3-day ranges for new releases were right 63% of the time over the last 30 scored days, and 52% over the last 7 (target 80%); the 95% range, 88%',
+  )
+  expect(newReleaseLine({ ...acc, new_releases: null })).toBe('Not enough scored forecasts yet for new releases')
 })
