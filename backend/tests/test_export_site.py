@@ -173,6 +173,7 @@ def test_write_site_data_files(tmp_path, session):
             "c30": None,
             "range7": [8.5, 11.5],
             "spark": [None] * 30,
+            "stability": None,
         }
     ]
     assert "by_tier" in json.loads((tmp_path / "data/accuracy.json").read_text())

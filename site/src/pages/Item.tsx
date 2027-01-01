@@ -4,6 +4,8 @@ import { formatDate, formatUsd, loadAccuracy, loadItem, loadItems, TIER_LABEL, t
 import { Change, ItemName, rarity, Thumb } from '../components/ItemBits'
 import { PriceChart } from '../components/PriceChart'
 import { RatingBadge } from '../components/RatingBadge'
+import { StabilityBadge } from '../components/StabilityBadge'
+import { stabilityLine, stabilityMeaning } from '../stability'
 import { ratingLine } from '../ratings'
 import { accuracyLine, newReleaseLine, rangeRows } from '../rows'
 import { splitName, variantsOf } from '../table'
@@ -93,6 +95,17 @@ export function Item() {
         </div>
       )}
       {ratings && !item.rating && <p className="note">Not rated today: too few marketplaces quoted it, or it has no 7-day forecast.</p>}
+      {item.stability && (
+        <div className="rating">
+          <StabilityBadge label={item.stability} />
+          <p>
+            {stabilityMeaning(item.stability)}{' '}
+            <span className="muted">
+              {stabilityLine(acc?.stability, item.stability)} <Link to="/accuracy">Full record →</Link>
+            </span>
+          </p>
+        </div>
+      )}
       <PriceChart key={item.id} item={item} />
       <div className="under">
         <table className="ranges">

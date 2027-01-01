@@ -4,14 +4,19 @@
 docs/specs/2026-12-16-public-site-design.md. Reads the ops partitions; writes, into --out:
 
   meta.json       {"forecast_date", "generated_at", "n_items"}
-  items.json      [{"id", "name", "tier", "current_price", "img", "color", "c7", "c30", "range7", "spark"}]
+  items.json      [{"id", "name", "tier", "current_price", "img", "color", "c7", "c30", "range7", "spark",
+                  "stability"}]
                   (search index and home table)
   item/<id>.json  the item, its "ranges" {"<h>": {"low", "high", ["low95", "high95"]}}, "forecast_date"
                   and "history" (HISTORY_DAYS daily prices ending at forecast_date, null where unpriced);
                   "new_release": true on items outside the established universe
   accuracy.json   dollar-basis hit rate by horizon and tier over the last 30 scored dates, plus a weekly series,
                   and the walk-forward hit rate of the 95% range ("by_tier_95"). These cover established
-                  items; "new_releases" is the same record for new releases, which are served at h=3 only
+                  items; "new_releases" is the same record for new releases, which are served at h=3 only;
+                  "stability" is how often items of each stability label held their price (scripts/stability.py)
+
+Each item with an h=3 forecast also carries "stability": "stable", "typical" or "jumpy", in items.json too.
+docs/research/2027-01-01-stability-rating-preregistration.md.
 
 With RATINGS_PUBLIC (off), also: each rated item's "rating", movers.json (strongest and weakest) and picks.json
 (every finished strong and weak pick against the market). While it is off none of that is written, because the
@@ -50,6 +55,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from backtest.scoring import excluded_forecast_date, price_tier
 from models import serve_universe
+
+from scripts import stability
 
 TIERS = (1, 2, 3, 4, 5)
 HORIZONS = (3, 7, 14, 30)
@@ -442,6 +449,12 @@ def write_site_data(
             extra["movers.json"] = movers
         extra["picks.json"] = build_picks(log, official, {it["name"]: it["id"] for it in items})
     acc = build_accuracy(read)
+    rated = stability.rated(read)
+    acc["stability"] = stability.record(rated)
+    today = rated[rated["fd"] == fd]
+    labels = dict(zip(today["item_id"].astype(int), today["label"], strict=True))
+    for it in items:
+        it["stability"] = labels.get(it["id"])
     hist = history(fd, [it["name"] for it in items]) if history else {}
     images = images or {}
     blank = ([None] * HISTORY_DAYS, [0] * HISTORY_DAYS)
@@ -464,7 +477,7 @@ def write_site_data(
             art = images.get(it["name"]) or images.get(_base_name(it["name"])) or {}
             it["img"], it["color"] = art.get("img"), art.get("color")
             it["c7"], it["c30"] = change_pct(h, 7), change_pct(h, 30)
-            row = {k: it[k] for k in ("id", "name", "tier", "current_price", "img", "color", "c7", "c30")}
+            row = {k: it[k] for k in ("id", "name", "tier", "current_price", "img", "color", "c7", "c30", "stability")}
             row["range7"] = [week["low"], week["high"]] if week else None
             row["spark"] = h[0][-SPARK_DAYS:]
             index.append(row)

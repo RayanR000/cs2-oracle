@@ -4,19 +4,25 @@ import { formatUsd, type ItemSummary } from '../data'
 import { CATEGORIES, categoryOf, PRICE_TABS, tableRows, type Category, type SortKey } from '../table'
 import { Star, useWatched } from '../watch'
 import { Change, ItemName, rarity, Sparkline, Thumb } from './ItemBits'
+import { StabilityBadge } from './StabilityBadge'
 
 const PAGE = 30
 
-type View = { cat: Category | 'Watchlist' | null; tab: number; key: SortKey; dir: 1 | -1; shown: number }
+type View = { cat: Category | 'Watchlist' | null; tab: number; key: SortKey; dir: 1 | -1; shown: number; stable: boolean }
 // Kept outside the component so Back from an item returns to the same filters.
-let saved: View = { cat: null, tab: 0, key: 'current_price', dir: -1, shown: PAGE }
+let saved: View = { cat: null, tab: 0, key: 'current_price', dir: -1, shown: PAGE, stable: false }
+
+/** Opens the table on every stable skin; the caller remounts it. */
+export const showStable = () => {
+  saved = { ...saved, cat: null, tab: 0, stable: true, shown: PAGE }
+}
 
 export function ItemTable({ items }: { items: ItemSummary[] }) {
   const [view, setView] = useState(saved)
   const change = (next: Partial<View>) => setView((saved = { ...view, shown: PAGE, ...next }))
   const watched = useWatched()
   const navigate = useNavigate()
-  const { cat, tab, key, dir, shown } = view
+  const { cat, tab, key, dir, shown, stable } = view
 
   // Each category's picture is its most expensive item.
   const faces = useMemo(() => {
@@ -30,8 +36,8 @@ export function ItemTable({ items }: { items: ItemSummary[] }) {
   const rows = useMemo(() => {
     const inCat =
       cat === 'Watchlist' ? items.filter((i) => watched.includes(i.id)) : cat ? items.filter((i) => categoryOf(i.name) === cat) : items
-    return tableRows(inCat, tab, key, dir)
-  }, [items, watched, cat, tab, key, dir])
+    return tableRows(inCat, tab, key, dir, stable)
+  }, [items, watched, cat, tab, key, dir, stable])
 
   const head = (k: SortKey, label: string, className = 'num') => (
     <th className={className} aria-sort={key !== k ? undefined : dir > 0 ? 'ascending' : 'descending'}>
@@ -60,6 +66,9 @@ export function ItemTable({ items }: { items: ItemSummary[] }) {
             </button>
           ))}
         </div>
+        <button type="button" className="stable-tab" aria-pressed={stable} onClick={() => change({ stable: !stable })}>
+          Stable only
+        </button>
         <button type="button" aria-pressed={cat === 'Watchlist'} onClick={() => change({ cat: cat === 'Watchlist' ? null : 'Watchlist' })}>
           Watchlist{watched.length > 0 && ` (${watched.length})`}
         </button>
@@ -70,6 +79,7 @@ export function ItemTable({ items }: { items: ItemSummary[] }) {
             <th className="starcol" />
             <th>Item</th>
             {head('current_price', 'Price')}
+            <th className="wide">Next 3 days</th>
             {head('c7', '7 days')}
             {head('c30', '30 days', 'num wide')}
             <th className="num wide">Last 30 days</th>
@@ -89,6 +99,7 @@ export function ItemTable({ items }: { items: ItemSummary[] }) {
                 </Link>
               </td>
               <td className="num">{formatUsd(i.current_price)}</td>
+              <td className="wide">{i.stability ? <StabilityBadge label={i.stability} small /> : <span className="muted">—</span>}</td>
               <td className="num">
                 <Change v={i.c7} />
               </td>

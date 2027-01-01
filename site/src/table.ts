@@ -12,8 +12,9 @@ export type SortKey = 'current_price' | 'c7' | 'c30'
 export const PRICE_TABS = ['All prices', '$1–5', '$5–20', '$20–100', '$100+']
 
 /** Items with a 7-day forecast come first whatever the sort, then those with a value for the sort key. */
-export function tableRows(items: ItemSummary[], tab: number, key: SortKey, dir: 1 | -1): ItemSummary[] {
+export function tableRows(items: ItemSummary[], tab: number, key: SortKey, dir: 1 | -1, stableOnly = false): ItemSummary[] {
   return items
+    .filter((i) => !stableOnly || i.stability === 'stable')
     .filter((i) => !tab || (tab < 4 ? i.tier === tab : i.tier >= 4))
     .sort(
       (a, b) =>
