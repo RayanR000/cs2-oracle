@@ -1,0 +1,60 @@
+Cross-market gap h=7 read, 2027-01-01, code a9d899c, data ac8ab4b (OMP_NUM_THREADS=1 venv/bin/python -m scripts.cross_market_gap_read --read --horizon 7)
+h=7: 20 window dates, beta +0.170, gap coverage 100%
+relative MAE ratio (shifted/served mid) 0.9860  90% CI [0.9761, 0.9895]
+dollar MAE ratio 0.9903
+dates where shifted beats served: 19 of 20
+placebo (gap shuffled within date) ratio 1.0117 (must be >= 1)
+verdict: FAIL
+
+Gap by price band h=7 read, 2027-01-01, code a9d899c, data ac8ab4b (OMP_NUM_THREADS=1 venv/bin/python -m scripts.cross_market_gap_bands_read --horizon 7)
+h=7: 20 window dates, beta +0.170 (frozen)
+        cheap rel-MAE ratio 0.9838  90% CI [0.9749, 0.9865]
+          mid rel-MAE ratio 0.9923  90% CI [0.9804, 0.9986]
+         dear rel-MAE ratio 0.9833  90% CI [0.9725, 0.9854]
+ liquid_cheap rel-MAE ratio 0.9858  90% CI [0.9817, 0.9868]
+cheap - dear +0.0005  90% CI [+0.0003, +0.0029]
+rows/date: cheap 552, liquid cheap 512
+placebo (gap shuffled within band and date), cheap ratio 1.0161 (must be >= 1)
+verdict: FAIL
+
+Computed after the reads: recomputed headline, split by resolution before (False) / after (True) the #195 switch, by band, by forecast date
+dates        20.000000
+rows      15486.000000
+rel           0.985997
+dollar        0.990280
+mae0          0.086177
+dtype: float64
+       dates    rows       rel    dollar      mae0
+post
+False   11.0  8485.0  0.978663  0.981445  0.070263
+True     9.0  7001.0  0.991918  0.997263  0.105463
+             dates    rows       rel    dollar      mae0
+band  post
+cheap False   11.0  6080.0  0.977523  0.981798  0.067232
+      True     9.0  4957.0  0.988996  0.989856  0.098651
+dear  False   11.0   497.0  0.974434  0.981067  0.073006
+      True     9.0   444.0  0.989946  0.998392  0.109104
+mid   False   11.0  1908.0  0.982761  0.981627  0.079207
+      True     9.0  1600.0  0.999508  1.000369  0.125560
+            dates   rows       rel    dollar      mae0
+d
+2026-12-04    1.0  764.0  0.982682  0.981799  0.067619
+2026-12-05    1.0  762.0  0.982056  0.984858  0.073575
+2026-12-06    1.0  765.0  0.979122  0.979751  0.076903
+2026-12-07    1.0  769.0  0.976826  0.976124  0.075722
+2026-12-08    1.0  769.0  0.974452  0.972274  0.070366
+2026-12-09    1.0  773.0  0.968845  0.975363  0.061906
+2026-12-10    1.0  772.0  0.972297  0.983493  0.058941
+2026-12-11    1.0  773.0  0.970252  0.974103  0.065026
+2026-12-12    1.0  775.0  0.972907  0.982688  0.071987
+2026-12-13    1.0  780.0  0.984298  0.986925  0.075764
+2026-12-14    1.0  783.0  0.997044  0.996074  0.075067
+2026-12-15    1.0  773.0  0.982451  0.990470  0.071886
+2026-12-16    1.0  773.0  0.984942  0.991889  0.081624
+2026-12-17    1.0  773.0  0.984672  0.989490  0.094774
+2026-12-18    1.0  773.0  0.987491  0.987410  0.109945
+2026-12-19    1.0  779.0  0.989986  0.997043  0.119893
+2026-12-20    1.0  779.0  0.991427  0.995741  0.116401
+2026-12-21    1.0  781.0  1.002405  1.001626  0.125604
+2026-12-22    1.0  783.0  0.996919  1.003025  0.116270
+2026-12-23    1.0  787.0  0.998884  1.014771  0.112110
