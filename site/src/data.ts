@@ -1,5 +1,20 @@
 /** `ratings` is only present once ratings are public; every rating element on the site hangs off it. */
 export type Meta = { forecast_date: string; generated_at: string; n_items: number; ratings?: boolean }
+/** How steady an item's price should be over the next 3 days, against the day's other items. */
+export type Stability = 'stable' | 'typical' | 'jumpy'
+export type StabilityRates = Record<Stability | 'all', number | null>
+export type StabilityRecord = {
+  horizon: number
+  limit: number
+  n_dates: number
+  start: string
+  end: string
+  live_from: string
+  rates: StabilityRates
+  worst_day: { date: string; rate: number } | null
+  by_tier: Record<string, StabilityRates>
+  weekly: (StabilityRates & { week: string })[]
+}
 export type RatingLabel = 'strong' | 'above' | 'average' | 'below' | 'weak'
 export type Rating = { label: RatingLabel; place: number; of: number }
 export type MoverLists = { strongest: ItemSummary[]; weakest?: ItemSummary[] }
@@ -22,6 +37,7 @@ export type ItemSummary = {
   c30?: number | null
   range7?: [number, number] | null
   spark?: (number | null)[]
+  stability?: Stability | null
 }
 export type Range = { low: number; high: number; low95?: number; high95?: number }
 export type ItemDetail = ItemSummary & { forecast_date: string; ranges: Record<string, Range>; history?: (number | null)[]; rating?: Rating; new_release?: boolean }
@@ -44,6 +60,7 @@ export type Accuracy = {
   wide?: { nominal: number; live_from: string }
   weekly: WeeklyPoint[]
   new_releases?: NewReleaseRecord | null
+  stability?: StabilityRecord | null
 }
 
 export const HORIZONS = [3, 7, 14, 30] as const

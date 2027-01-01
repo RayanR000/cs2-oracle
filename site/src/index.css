@@ -155,6 +155,10 @@ h3 { font-size: 1rem; font-weight: 600; margin: 24px 0 0; }
 .badge.below, .badge.weak { color: var(--down); }
 .badge.strong { background: var(--up); border-color: var(--up); color: var(--bg); }
 .badge.weak { background: var(--down); border-color: var(--down); color: var(--bg); }
+.badge.stable { background: #8fb3ff; border-color: #8fb3ff; color: var(--bg); }
+.badge.typical { color: var(--muted); }
+.badge.jumpy { color: #e8c27a; }
+.badge.small { padding: 1px 8px; font-size: 0.8125rem; }
 .rating { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 24px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .rating p { margin: 3px 0 0; max-width: 58ch; }
 .filter { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
@@ -182,6 +186,8 @@ footer.shell { margin-top: 48px; padding-top: 16px; padding-bottom: 32px; border
   .tabs, .tabs > div { flex-wrap: nowrap; }
   .tabs { overflow-x: auto; justify-content: flex-start; }
   .tabs button { padding: 10px 10px; white-space: nowrap; }
+  /* First, so the filter the home button sets is on screen. */
+  .tabs .stable-tab { order: -1; }
   .rating { flex-direction: column; gap: 8px; }
   .picks td, .picks th { padding: 8px 3px; font-size: 0.87rem; }
   .items th, .items td { padding: 8px 4px; }

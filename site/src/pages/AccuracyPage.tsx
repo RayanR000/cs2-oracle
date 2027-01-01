@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { formatDate, HORIZONS, loadAccuracy, TIER_LABEL, type Accuracy } from '../data'
 import { PickRecord } from '../components/PickRecord'
+import { StabilityRecord } from '../components/StabilityRecord'
 import { newReleaseLine, windowLabel } from '../rows'
 import { useRatings } from '../useRatings'
 
@@ -38,7 +39,13 @@ export function AccuracyPage() {
           <PickRecord />
         </>
       )}
-      {ratings ? <h2>How often were the ranges right?</h2> : <h1>How often were the ranges right?</h1>}
+      {acc.stability && (
+        <>
+          {ratings ? <h2>Did stable skins hold their price?</h2> : <h1>Did stable skins hold their price?</h1>}
+          <StabilityRecord rec={acc.stability} />
+        </>
+      )}
+      {ratings || acc.stability ? <h2>How often were the ranges right?</h2> : <h1>How often were the ranges right?</h1>}
       <p className="lede">
         Every range aims to contain the real price 80% of the time. This is the measured share that did, on items
         worth $1 or more, over the last {acc.window_dates} scored days. Bad weeks stay in.

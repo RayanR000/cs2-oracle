@@ -18,8 +18,8 @@ the modelled-sigma family is the dead end, not band width as such. See
 
 **The frontend is a static site in `site/`** (Vite + React), rebuilt nightly by `site.yml` after
 Backtest Accuracy from JSON that `backend/scripts/export_site.py` writes, and served on GitHub
-Pages (`docs/changelog/2026-12-16-public-site.md`). It shows ranges and measured coverage only,
-never a direction. **There is no API** since Phase 4 PR 5 (`docs/changelog/2026-11-22-api-retired.md`).
+Pages (`docs/changelog/2026-12-16-public-site.md`). It shows ranges, a 3-day
+stability rating (`docs/changelog/2027-01-01-stability-rating.md`) and the measured record of both, never a direction. **There is no API** since Phase 4 PR 5 (`docs/changelog/2026-11-22-api-retired.md`).
 
 - `backend/` — ML in `models/forecaster.py`,
   batch jobs in `scripts/`. See `backend/AGENTS.md`.

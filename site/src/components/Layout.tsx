@@ -37,8 +37,8 @@ export function Layout() {
         <Outlet context={meta?.ratings === true} />
       </main>
       <footer className="shell">
-        {meta?.ratings ? 'Ratings and price' : 'Price'} ranges for CS2 items, updated once a day. A{' '}
-        {meta?.ratings ? 'rating or range' : 'range'} is not a buy or sell call.{' '}
+        {meta?.ratings ? 'Ratings, stability and price' : 'Stability ratings and price'} ranges for CS2 items, updated once a day. A{' '}
+        {meta?.ratings ? 'rating or range' : 'stability rating or range'} is not a buy or sell call.{' '}
         Item pictures from the community <a href="https://github.com/ByMykel/CSGO-API">CSGO-API</a>.{' '}
         <a href="https://github.com/RayanR000/cs2-oracle">Source</a>
       </footer>
