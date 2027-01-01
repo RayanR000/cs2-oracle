@@ -35,7 +35,7 @@ covered. The Railway trigger it replaced stopped on 2026-12-21, when the Railway
 | Workflow | Schedule | Purpose | Writes to |
 |----------|----------|---------|-----------|
 | `aggregator-update` | 23:00 UTC (18:17 cron that waits; 23:17 cron backup) | Full item data collection from CSGOTrader (~11 source labels per day) | Parquet archive (`cs2-oracle-data` repo), `ops/items.parquet` |
-| `price-forecast` | Chained off aggregator | ML price predictions (Monday sets `mode=full`) | `ops/item_forecasts/` partitions |
+| `price-forecast` | Chained off aggregator | ML price predictions (first run of the week sets `mode=full`) | `ops/item_forecasts/` partitions |
 | `backtest-accuracy` | Chained off forecast + 08:00 UTC Mon-Sat | Evaluate forecast accuracy, report concept drift | `ops/forecast_outcomes/` partitions, `ops/prediction_accuracy.parquet` |
 | `model-diagnostics` | Manual dispatch only (Sunday cron paused 2026-10-13) | Scores the served signal and replays serving — one matrix job per horizon, `--train-only`, measurement only; `workflow_dispatch` inputs carry the gated A/B arms (`climatology_scale`, `climatology_reactive`, `exceedance_scale`, `feature_native_nan`, …) | nothing (artifacts die with the runner) |
 | `forecast-freshness-check` | 12:00 UTC daily | Independent monitor: fails loudly when yesterday's forecast never landed | nothing |
@@ -198,7 +198,9 @@ frozen and no longer written.
   and are meaningless now. ⚠️ Those two figures also predate `EXCEEDANCE_HEAD=1`
   (`price-forecast.yml:218`, ~4 extra boosters / ~65s per the workflow comment) and
   `FEATURE_NATIVE_NAN=1` (`:228`), both now set on the nightly retrain.
-- **In CI, Monday `mode=full` always retrains.** `price-forecast.yml:205` sets
+- **In CI, the weekly `mode=full` always retrains.** A scheduled run is `full` when the restored
+  model has no boosters or was trained before this Monday 00:00 UTC (`scripts/forecast_run_mode.py`),
+  so a late Monday chain is caught by the next run. `price-forecast.yml:205` sets
   `FORCE_RETRAIN=1` whenever the mode is `full`, which bypasses the age gate (confirmed by
   the 2026-09-28 dispatch, run 36473131841). Without `FORCE_RETRAIN` (e.g. a local run),
   `full` trains only if the model is ≥14 days old (`RETRAIN_INTERVAL_DAYS`,
