@@ -74,18 +74,6 @@ jobs:
       - name: Link price-archive
         run: ln -s $PWD/archive/price-archive price-archive
 
-      - name: Determine run mode
-        id: mode
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "mode=${{ inputs.mode }}" >> $GITHUB_OUTPUT
-          elif [ "$(date +%u)" = "1" ]; then
-            # Monday: full retrain + predict
-            echo "mode=full" >> $GITHUB_OUTPUT
-          else
-            echo "mode=predict-only" >> $GITHUB_OUTPUT
-          fi
-
       # Boosters are gitignored (.gitignore:68-71), so they cannot be persisted
       # by committing them — that silently no-op'd and left predict-only runs
       # with a meta.json and no models from 2026-07-14 to 2026-07-31. They ride
@@ -108,6 +96,19 @@ jobs:
           restore-keys: |
             forecast-models-
 
+      # Scheduled runs retrain once per week, judged from the restored model's
+      # age rather than today's weekday: a Monday chain that slips past midnight
+      # is still caught on Tuesday. Must stay after the restore.
+      - name: Determine run mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            mode="${{ inputs.mode }}"
+          else
+            mode=$(python backend/scripts/forecast_run_mode.py)
+          fi
+          echo "mode=$mode" >> $GITHUB_OUTPUT
+
       # No Actions cache for the voted price frame (backend/data/voted_*.parquet).
       # _voted_cache_key hashes the cutoff date and the archive fingerprint, and
       # both change every day, so a restored frame never matched: run 37877462648
@@ -123,7 +124,7 @@ jobs:
           echo "Restored $n booster files."
           if [ "$n" -eq 0 ]; then
             echo "::error::No boosters restored from the Actions cache. The" \
-                 "weekly retrain has not populated it yet, or the entry was" \
+                 "cache was never populated, or the entry was" \
                  "evicted. Re-run this workflow via workflow_dispatch with" \
                  "mode=full to retrain and repopulate the cache."
             exit 1
@@ -180,8 +181,8 @@ jobs:
           SKIP_REGIMES: "1"
           # REQUIRED now that the model cache is restored on every mode. `full`
           # reaches the age gate at forecast_prices.py:390-402, which retrains on
-          # model age only (14d). Monday's weekly retrain runs 7 days after the
-          # last one, so a restored artifact would read as fresh and `full` would
+          # model age only (14d). The weekly retrain runs about 7 days after
+          # the last one, so a restored artifact would read as fresh and `full` would
           # silently degrade into a predict-only run — the failure mode recorded
           # in docs/changelog/2026-08-10-post-revote-retrain.md, which is why
           # that retrain had to be dispatched as train-only. Ignored by the other
